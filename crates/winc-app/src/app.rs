@@ -1085,6 +1085,8 @@ pub struct App {
     pub(crate) terminal_askers: std::collections::HashMap<u64, String>,
     /// 本次终端连接里已经自动填入过保存的登录密码的询问。
     pub(crate) terminal_filled: std::collections::HashSet<u64>,
+    /// 用户已取消询问的连接终端：它之后重试的输入请求直接按取消答复。
+    pub(crate) terminal_declined: std::collections::HashSet<u64>,
     /// 下一个连接终端的询问编号。
     pub(crate) terminal_asker_next: u64,
     /// 勾选了「记住密码」、等待确认登录成功的终端密码。

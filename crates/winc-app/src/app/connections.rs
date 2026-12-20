@@ -938,6 +938,9 @@ impl App {
     /// 处理连接终端的 `ssh` 送来的输入请求：先试保存的登录密码，其余交给询问表单。
     pub(in crate::app) fn poll_terminal_questions(&mut self) {
         while let Ok(item) = self.terminal_questions.1.try_recv() {
+            if self.terminal_declined.contains(&item.asker) {
+                continue;
+            }
             self.open_terminal_question(item);
         }
     }

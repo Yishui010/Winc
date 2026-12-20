@@ -647,13 +647,15 @@ impl App {
     /// 关闭询问对话框时调用：尚未答复的请求按用户取消处理。
     ///
     /// 取消一次即取消整件事：`ssh` 在一次询问没有答复后会再问（口令默认问三次）。连接远端
-    /// 主机时直接中止连接；Git 操作此后的询问不再弹出（见 [`App::open_git_question`]）。
+    /// 主机时直接中止连接；Git 操作和连接终端此后的询问不再弹出（见 [`App::open_git_question`]）。
     pub(super) fn decline_git_question(&mut self) {
         self.git.branch.remember = None;
         match self.git.branch.asking.take() {
             Some((Asker::Git(_), _)) => self.git.branch.declined = true,
             Some((Asker::Remote, _)) => self.cancel_remote(),
-            Some((Asker::Terminal(_), _)) => {}
+            Some((Asker::Terminal(id), _)) => {
+                self.terminal_declined.insert(id);
+            }
             None => {}
         }
     }

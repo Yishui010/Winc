@@ -261,6 +261,7 @@ impl App {
             terminal_questions: std::sync::mpsc::channel(),
             terminal_askers: Default::default(),
             terminal_filled: Default::default(),
+            terminal_declined: Default::default(),
             terminal_asker_next: 0,
             terminal_password: None,
             terminal_password_ticket: 0,
