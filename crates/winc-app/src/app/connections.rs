@@ -141,6 +141,10 @@ fn ssh_config_path() -> Option<std::path::PathBuf> {
 }
 
 /// 读取并解析 `~/.ssh/config` 中可导入的具体主机。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：读取用户的 ~/.ssh/config"
+)]
 fn read_import_candidates() -> ConnectionImport {
     let Some(path) = ssh_config_path() else {
         return ConnectionImport {
@@ -733,6 +737,7 @@ impl App {
                 }
                 vec![
                     MenuEntry::Item(MenuCommand::ConnectionOpen, true),
+                    MenuEntry::Item(MenuCommand::ConnectionSftp, true),
                     MenuEntry::Item(MenuCommand::ConnectionEdit, true),
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::ConnectionDelete, true),
@@ -780,6 +785,7 @@ impl App {
         match target {
             MenuTarget::Connection(id) => match command {
                 MenuCommand::ConnectionOpen => self.open_connection_terminal(id),
+                MenuCommand::ConnectionSftp => self.open_connection_sftp(id),
                 MenuCommand::ConnectionEdit => self.open_connection_dialog(Some(id), None),
                 MenuCommand::ConnectionDelete => self.ask_delete_connection(id),
                 _ => {}
@@ -816,7 +822,7 @@ impl App {
         let title = t!("connections-delete-title", name = record.name.as_str());
         let detail = address_of(&record);
         let id = record.id.clone();
-        self.show_confirm(&title, &detail, &t!("connections-delete"), move |yes| {
+        self.show_confirm(&title, &detail, t!("connections-delete"), move |yes| {
             yes.then(|| UserEvent::ConnectionDelete(id.clone()))
         });
     }
@@ -845,7 +851,7 @@ impl App {
             groups = children
         );
         let id = group.id.clone();
-        self.show_confirm(&title, &detail, &t!("connections-delete"), move |yes| {
+        self.show_confirm(&title, &detail, t!("connections-delete"), move |yes| {
             yes.then(|| UserEvent::ConnectionGroupDelete(id.clone()))
         });
     }

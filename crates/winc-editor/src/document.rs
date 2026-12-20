@@ -529,6 +529,8 @@ pub struct Document {
     pub hex: Option<Box<crate::hex::HexView>>,
     /// 编辑区显示终端而不是文本；会话由界面层管理，没有对应的文件。
     pub terminal: bool,
+    /// 编辑区显示 SFTP 双栏面板而不是文本；会话由界面层管理，没有对应的文件。
+    pub sftp: bool,
     /// 切换到预览之前的 `readonly`：SVG 的预览期间强制只读，切回源代码时恢复该值。
     readonly_before_preview: bool,
     /// 分栏预览（`PreviewMode::Split`）：文本仍然显示，右侧的预览由界面管理。
@@ -698,6 +700,7 @@ impl Document {
             log: None,
             hex: None,
             terminal: false,
+            sftp: false,
             readonly_before_preview: false,
             split: false,
             rendered: false,
@@ -875,6 +878,15 @@ impl Document {
         document.title = Some(title.to_owned());
         document.readonly = true;
         document.terminal = true;
+        document
+    }
+
+    /// 创建 SFTP 双栏面板占用的标签：只读、没有对应的文件，内容由界面层管理。
+    pub fn sftp(id: DocumentId, title: &str) -> Self {
+        let mut document = Self::empty(id);
+        document.title = Some(title.to_owned());
+        document.readonly = true;
+        document.sftp = true;
         document
     }
 

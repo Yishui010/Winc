@@ -8,6 +8,7 @@ mod no_folder;
 pub(super) mod outline;
 pub(super) mod panel;
 pub(super) mod search_dialog;
+pub(super) mod sftp;
 pub(super) mod sidebar;
 pub(super) mod start;
 pub(super) mod tab_switch;

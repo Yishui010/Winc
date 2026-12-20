@@ -69,6 +69,13 @@ pub(crate) enum FormKind {
     ConnectionGroup { editing: Option<String> },
     /// 从 `~/.ssh/config` 导入连接。
     ImportConnections(crate::app::connections::ConnectionImport),
+    /// SFTP 面板：在远端当前目录新建文件夹。
+    SftpNewFolder(winc_editor::DocumentId),
+    /// SFTP 面板：重命名远端的一个条目。
+    SftpRename {
+        document: winc_editor::DocumentId,
+        from: String,
+    },
 }
 
 /// 推送或拉取对话框的方向。
@@ -130,6 +137,8 @@ impl FormKind {
                 Some(QuestionView::connection_group(editing.is_some()))
             }
             FormKind::ImportConnections(import) => Some(QuestionView::import_connections(import)),
+            FormKind::SftpNewFolder(_) => Some(QuestionView::sftp_folder()),
+            FormKind::SftpRename { .. } => Some(QuestionView::sftp_rename()),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -598,6 +607,24 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
+            FormKind::SftpNewFolder(_) => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("sftp-folder-confirm"),
+                enabled: !dialog.name.text().trim().is_empty(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
+            FormKind::SftpRename { .. } => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("sftp-rename-confirm"),
+                enabled: !dialog.name.text().trim().is_empty(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
             FormKind::Question(prompt, _) => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -835,6 +862,13 @@ impl App {
             self.submit_import_connections();
             return;
         }
+        if matches!(
+            dialog.kind,
+            FormKind::SftpNewFolder(_) | FormKind::SftpRename { .. }
+        ) {
+            self.submit_sftp_dialog();
+            return;
+        }
         if matches!(dialog.kind, FormKind::ForwardPort(_)) {
             self.submit_forward_port();
             return;
@@ -896,7 +930,9 @@ impl App {
             | FormKind::AddRepository
             | FormKind::Connection { .. }
             | FormKind::ConnectionGroup { .. }
-            | FormKind::ImportConnections(_) => {}
+            | FormKind::ImportConnections(_)
+            | FormKind::SftpNewFolder(_)
+            | FormKind::SftpRename { .. } => {}
             FormKind::Clone(_) => self.submit_clone(),
             FormKind::Transfer(form) => {
                 let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());

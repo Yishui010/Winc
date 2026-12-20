@@ -161,7 +161,9 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::AddRepository
         | FormKind::Connection { .. }
         | FormKind::ConnectionGroup { .. }
-        | FormKind::ImportConnections(_) => {
+        | FormKind::ImportConnections(_)
+        | FormKind::SftpNewFolder(_)
+        | FormKind::SftpRename { .. } => {
             return draw_question(app, frame, layout);
         }
         FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {

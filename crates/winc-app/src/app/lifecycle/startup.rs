@@ -256,6 +256,7 @@ impl App {
             remote: Default::default(),
             connections: winc_config::connections::Connections::load(),
             connection_ui: Default::default(),
+            sftp: Default::default(),
             terminal_askpass: Vec::new(),
             terminal_questions: std::sync::mpsc::channel(),
             terminal_askers: Default::default(),

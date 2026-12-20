@@ -69,6 +69,10 @@ impl Connections {
     }
 
     /// 把地址簿写到 `path`。
+    ///
+    /// # Errors
+    ///
+    /// 目录无法创建或文件写入失败时返回错误。
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         crate::files::write_atomic(path, &self.to_json())
     }

@@ -682,6 +682,14 @@ fn draw_tab(
             view,
         );
         icon.0 + icons::FILE_WIDTH + 7.0
+    } else if doc.sftp {
+        icons::remote(
+            frame,
+            (icon.0 + icons::FILE_WIDTH / 2.0, icon.1),
+            p.text_muted,
+            view,
+        );
+        icon.0 + icons::FILE_WIDTH + 7.0
     } else {
         draw_file_icon(frame, p, icon, &tab_icon_name(doc), view) + 7.0
     };

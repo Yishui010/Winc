@@ -24,6 +24,7 @@ pub(crate) mod scroll;
 mod selected;
 mod settings;
 pub(crate) mod setup;
+pub(crate) mod sftp;
 #[cfg(test)]
 mod snapshot;
 mod status;
@@ -461,6 +462,8 @@ pub enum UserEvent {
     TerminalQuestion,
     /// 试填的终端登录密码已过保存时限。
     TerminalPasswordSettled(u64),
+    /// SFTP 工作线程有结果要送回来。
+    Sftp,
     /// 后台到远端主机的连接到达了新的阶段。
     RemoteStage,
     /// 远端主机有无响应的状况变了：状态栏的连接按钮随之重绘。
@@ -1088,6 +1091,8 @@ pub struct App {
     pub(crate) terminal_password: Option<connections::TerminalPassword>,
     /// 下一个待保存终端密码的票据号。
     pub(crate) terminal_password_ticket: u64,
+    /// 各 SFTP 标签的面板状态与工作线程事件。
+    pub(crate) sftp: sftp::SftpState,
 
     // 右键菜单、关闭和退出
     /// 删除文件使用的函数：正常运行时移到废纸篓，测试中替换为直接删除，避免写入用户的废纸篓。

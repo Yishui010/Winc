@@ -247,6 +247,38 @@ impl QuestionView {
         }
     }
 
+    /// 返回在 SFTP 面板新建远端文件夹的对话框内容：一个名称输入框。
+    pub(crate) fn sftp_folder() -> QuestionView {
+        QuestionView {
+            title: t!("sftp-folder-title").to_owned(),
+            message: None,
+            message_lines: 0,
+            values: Vec::new(),
+            inputs: vec![QuestionInput {
+                label: t!("sftp-name-label"),
+                placeholder: t!("sftp-folder-placeholder"),
+            }],
+            confirm: t!("sftp-folder-confirm"),
+            remember: "",
+        }
+    }
+
+    /// 返回重命名远端条目的对话框内容：一个名称输入框。
+    pub(crate) fn sftp_rename() -> QuestionView {
+        QuestionView {
+            title: t!("sftp-rename-title").to_owned(),
+            message: None,
+            message_lines: 0,
+            values: Vec::new(),
+            inputs: vec![QuestionInput {
+                label: t!("sftp-name-label"),
+                placeholder: t!("sftp-rename-placeholder"),
+            }],
+            confirm: t!("sftp-rename-confirm"),
+            remember: "",
+        }
+    }
+
     /// 返回「从 SSH 配置导入」的对话框内容：候选清单和一个输入框。
     pub(crate) fn import_connections(
         import: &crate::app::connections::ConnectionImport,

@@ -852,6 +852,8 @@ pub enum MenuCommand {
     MarkdownBlock(BlockOp),
     /// 连接列表：打开连接。
     ConnectionOpen,
+    /// 连接列表：在双栏面板里打开 SFTP。
+    ConnectionSftp,
     /// 连接列表：编辑连接。
     ConnectionEdit,
     /// 连接列表：删除连接。

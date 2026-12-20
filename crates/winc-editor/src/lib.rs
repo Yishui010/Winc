@@ -526,6 +526,14 @@ impl Editor {
         index
     }
 
+    /// 新建 SFTP 双栏面板标签并激活，返回它在标签列表中的下标。
+    pub fn new_sftp(&mut self, title: &str) -> usize {
+        let id = self.allocate_id();
+        let index = self.insert_tab(Document::sftp(id, title));
+        self.active = Some(index);
+        index
+    }
+
     /// 把阅读标签 `id` 的内容换成 `reading`，标题不变，不切换标签；返回是否有这个标签。
     ///
     /// 用于后台取回的内容到达时：标签在此期间已经关闭时不再打开。

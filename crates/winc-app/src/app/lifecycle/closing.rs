@@ -713,6 +713,10 @@ impl App {
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }
+            if doc.sftp {
+                // 去掉状态即关闭请求通道，SFTP 工作线程随之结束并关闭 ssh。
+                self.sftp.tabs.remove(&doc.id);
+            }
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);

@@ -78,6 +78,7 @@ impl App {
             MenuCommand::ConnectionOpen | MenuCommand::ConnectionNewInGroup => {
                 Some(MenuIcon::Server)
             }
+            MenuCommand::ConnectionSftp => Some(MenuIcon::Server),
             MenuCommand::ConnectionNewSubgroup
             | MenuCommand::ConnectionEditGroup
             | MenuCommand::ConnectionDeleteGroup

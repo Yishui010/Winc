@@ -87,6 +87,8 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
 fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
     if app.editor.active().is_some_and(|doc| doc.terminal) {
         terminal::draw_editor_terminal(app, frame);
+    } else if app.editor.active().is_some_and(|doc| doc.sftp) {
+        workspace::sftp::draw_editor_sftp(app, frame);
     } else {
         editor::draw_editor(app, frame);
     }

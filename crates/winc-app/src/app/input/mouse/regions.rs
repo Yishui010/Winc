@@ -737,6 +737,10 @@ impl App {
     pub(super) fn click_editor(&mut self, x: f32, y: f32) {
         let l = self.layout;
 
+        if self.active_sftp().is_some() {
+            self.click_sftp(x, y);
+            return;
+        }
         if self.click_diff(x, y) {
             return;
         }
