@@ -45,6 +45,7 @@ pub(super) fn remote_run(config: &RunConfig, root: &Path) -> Option<Launch> {
         args: args.into_iter().map(String::into_bytes).collect(),
         login: false,
         cwd: Vec::new(),
+        env: Vec::new(),
     })
 }
 

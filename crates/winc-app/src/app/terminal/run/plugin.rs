@@ -1202,6 +1202,7 @@ pub(super) fn remote_run_launch(
         args: args.into_iter().map(String::into_bytes).collect(),
         login: false,
         cwd: Vec::new(),
+        env: Vec::new(),
     }
 }
 

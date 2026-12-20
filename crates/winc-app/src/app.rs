@@ -460,6 +460,10 @@ pub enum UserEvent {
     ToolsPlanned,
     /// 连接远端主机的 `ssh` 发来了输入请求。
     RemoteQuestion,
+    /// 连接终端的 `ssh` 发来了输入请求。
+    TerminalQuestion,
+    /// 试填的终端登录密码已过保存时限。
+    TerminalPasswordSettled(u64),
     /// 后台到远端主机的连接到达了新的阶段。
     RemoteStage,
     /// 远端主机有无响应的状况变了：状态栏的连接按钮随之重绘。
@@ -1070,6 +1074,23 @@ pub struct App {
     pub(crate) connections: winc_config::connections::Connections,
     /// 本窗口「连接」视图的状态。
     pub(crate) connection_ui: connections::ConnectionUi,
+    /// 连接终端的 `ssh` 使用的 askpass 端点：每个终端一个，随窗口存活。
+    pub(crate) terminal_askpass: Vec<crate::askpass::Listener>,
+    /// 连接终端的 `ssh` 发来的输入请求。
+    pub(crate) terminal_questions: (
+        std::sync::mpsc::Sender<connections::TerminalQuestion>,
+        std::sync::mpsc::Receiver<connections::TerminalQuestion>,
+    ),
+    /// 每个连接终端（`Asker::Terminal`）所属连接的 ID。
+    pub(crate) terminal_askers: std::collections::HashMap<u64, String>,
+    /// 本次终端连接里已经自动填入过保存的登录密码的询问。
+    pub(crate) terminal_filled: std::collections::HashSet<u64>,
+    /// 下一个连接终端的询问编号。
+    pub(crate) terminal_asker_next: u64,
+    /// 勾选了「记住密码」、等待确认登录成功的终端密码。
+    pub(crate) terminal_password: Option<connections::TerminalPassword>,
+    /// 下一个待保存终端密码的票据号。
+    pub(crate) terminal_password_ticket: u64,
 
     // 右键菜单、关闭和退出
     /// 删除文件使用的函数：正常运行时移到废纸篓，测试中替换为直接删除，避免写入用户的废纸篓。

@@ -417,6 +417,8 @@ pub(in crate::app) enum Asker {
     Git(u64),
     /// 到远端主机的连接。
     Remote,
+    /// 第几个连接终端（连接地址簿打开的 SSH 终端）。
+    Terminal(u64),
 }
 
 /// 开始接收第 `id` 个操作的输入请求：写入 `questions` 并唤醒界面线程。
@@ -514,8 +516,14 @@ impl App {
             | Prompt::HostKey { .. } => (TextField::masked(), DialogPart::Branch),
         };
         self.git.branch.asking = Some((asker, reply));
-        // 登录密码默认不记住；同一次连接中勾选过的，再次询问时保持勾选。
-        let checked = !matches!(prompt, Prompt::SshPassword { .. }) || self.remote_password_kept();
+        // 登录密码默认不记住；同一次远端连接中勾选过的，再次询问时保持勾选。终端连接由
+        // `poll_terminal_questions` 处理保存的密码，这里不沿用其他来源的勾选。
+        let checked = match (asker, &prompt) {
+            (_, Prompt::SshPassword { .. }) => {
+                asker == Asker::Remote && self.remote_password_kept()
+            }
+            _ => true,
+        };
         let offered = remember.is_some();
         self.git.branch.remember = remember;
         // 远端仓库的操作提出的请求：答复会发到那台主机上，对话框标明它。
@@ -524,6 +532,11 @@ impl App {
                 .and_then(winc_backend::locate)
                 .map(|at| at.target.as_str().to_owned()),
             Asker::Remote => None,
+            Asker::Terminal(id) => self
+                .terminal_askers
+                .get(&id)
+                .and_then(|connection| self.connections.connection(connection))
+                .map(|record| format!("{}@{}", record.user, record.host)),
         };
         self.show_form_dialog(FormKind::Question(prompt, origin), name, focus);
         // 「记住密码」借用 `checkout` 一项：HTTP(S) 密码默认勾选，SSH 登录密码见 `checked`。
@@ -571,12 +584,22 @@ impl App {
             }
             _ => None,
         };
+        // 连接终端的登录密码：同样在勾选「记住密码」时先记下，确认登录成功后再按连接保存。
+        let terminal_login = match (prompt, &self.git.branch.asking) {
+            (Prompt::SshPassword { account, host }, Some((Asker::Terminal(id), _))) => {
+                Some((*id, format!("{account}@{host}")))
+            }
+            _ => None,
+        };
         let chosen = self.git.branch.remember.is_some() && dialog.checkout;
         if let Some(flag) = self.git.branch.remember.take() {
             flag.store(dialog.checkout, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(login) = login {
             self.keep_remote_password(login, &answer, chosen);
+        }
+        if let Some((asker, login)) = terminal_login {
+            self.keep_terminal_password(asker, login, &answer, chosen);
         }
         let asker = self.git.branch.asking.take().map(|(asker, reply)| {
             let _ = reply.send(answer);
@@ -598,6 +621,7 @@ impl App {
         match self.git.branch.asking.take() {
             Some((Asker::Git(_), _)) => self.git.branch.declined = true,
             Some((Asker::Remote, _)) => self.cancel_remote(),
+            Some((Asker::Terminal(_), _)) => {}
             None => {}
         }
     }

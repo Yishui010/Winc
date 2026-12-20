@@ -640,6 +640,11 @@ impl App {
                 });
                 let mut env = environment(prompt, &python, git_editor);
                 apply_agent(&mut env);
+                // 连接终端的 ssh 经本窗口的 askpass 端点询问密码：覆盖继承的同名变量。
+                for (key, _) in &launch.env {
+                    env.retain(|(name, _)| name != key);
+                }
+                env.extend(launch.env.iter().cloned());
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
@@ -1168,6 +1173,9 @@ pub(in crate::app) struct Launch {
     pub(in crate::app) args: Vec<Vec<u8>>,
     pub(in crate::app) login: bool,
     pub(in crate::app) cwd: Vec<u8>,
+    /// 追加给终端进程的环境变量；覆盖同名的继承变量。连接终端的 `ssh` 用它在窗口的
+    /// askpass 端点上询问密码。
+    pub(in crate::app) env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 /// 返回在目录 `cwd` 新建终端时的启动方式。
@@ -1217,6 +1225,7 @@ pub(super) fn launch(
             args: words.map(String::into_bytes).collect(),
             login: !windows,
             cwd,
+            env: Vec::new(),
         };
     }
     let dir = String::from_utf8_lossy(&cwd);
@@ -1229,6 +1238,7 @@ pub(super) fn launch(
             args: Vec::new(),
             login: true,
             cwd,
+            env: Vec::new(),
         };
     };
     let args = ["-d", place.distro.as_str(), "--cd", place.path.as_str()];
@@ -1237,6 +1247,7 @@ pub(super) fn launch(
         args: args.iter().map(|arg| arg.as_bytes().to_vec()).collect(),
         login: false,
         cwd: Vec::new(),
+        env: Vec::new(),
     }
 }
 
@@ -1277,6 +1288,7 @@ fn remote_launch(
         args: args.into_iter().map(String::into_bytes).collect(),
         login: false,
         cwd: Vec::new(),
+        env: Vec::new(),
     }
 }
 
@@ -1346,6 +1358,7 @@ fn windows_launch(
         args: args.into_iter().map(String::into_bytes).collect(),
         login: false,
         cwd: Vec::new(),
+        env: Vec::new(),
     }
 }
 
@@ -1387,6 +1400,9 @@ pub(super) fn environment(
         "WINC_PYTHON",
         "WINC_PYTHON_ENV",
         TERMINAL_ENV,
+        // 只有连接终端的 `ssh` 需要它（见 `open_connection_terminal`）：继承来的端点不给
+        // 普通终端的进程。
+        "WINC_GIT_ASKPASS",
     ];
     let editor = git_editor.then(editor_command).flatten();
     let mut env: Vec<_> = std::env::vars_os()

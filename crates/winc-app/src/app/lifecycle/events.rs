@@ -689,6 +689,8 @@ impl App {
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
             UserEvent::RemoteQuestion => self.poll_remote_questions(),
+            UserEvent::TerminalQuestion => self.poll_terminal_questions(),
+            UserEvent::TerminalPasswordSettled(ticket) => self.settle_terminal_password(ticket),
             UserEvent::CopyError(text) => self.set_clipboard(text, false),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),

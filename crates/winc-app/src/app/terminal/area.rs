@@ -291,6 +291,7 @@ impl App {
         cwd: Vec<u8>,
         args: Vec<String>,
         name: String,
+        env: Vec<(Vec<u8>, Vec<u8>)>,
     ) {
         if !self.terminal_enabled() {
             return;
@@ -319,6 +320,7 @@ impl App {
             args: args.into_iter().map(String::into_bytes).collect(),
             login: false,
             cwd: Vec::new(),
+            env,
         }));
         t.want_groups.resize(t.want.len(), t.group_at);
         t.want_groups.push(group);

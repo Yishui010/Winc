@@ -1165,6 +1165,9 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     const SCRIPT_VARS: &[&[u8]] = &[b"WINC_PROMPT", b"WINC_PYTHON", b"WINC_PYTHON_ENV"];
     // 开出终端的应用的地址，终端中的 `winc --wait` 据此交给它打开。
     const OWNER: &[u8] = b"WINC_TERMINAL";
+    // 连接终端里 `ssh` 的 askpass 端点：由开出终端的窗口为本终端的 `ssh` 设置，答复经窗口的
+    // 询问表单。一般的终端进程得不到它（开终端的程序会滤掉继承来的值）。
+    const ASKPASS: &[u8] = b"WINC_GIT_ASKPASS";
     const REPLACED: &[&[u8]] = &[
         b"TERM",
         b"COLORTERM",
@@ -1178,7 +1181,10 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
             !REPLACED.contains(&&key[..])
                 && !SESSION.contains(&&key[..])
                 && !SESSION_PREFIXES.iter().any(|p| key.starts_with(p))
-                && (!key.starts_with(b"WINC_") || SCRIPT_VARS.contains(&&key[..]) || key == OWNER)
+                && (!key.starts_with(b"WINC_")
+                    || SCRIPT_VARS.contains(&&key[..])
+                    || key == OWNER
+                    || key == ASKPASS)
         })
         .collect();
     // 只声明编码的区域名：macOS 上是 `UTF-8`，其他系统上是 `C.UTF-8`。

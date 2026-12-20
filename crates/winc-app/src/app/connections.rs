@@ -5,14 +5,20 @@
 //! 单击一条连接就在当前编辑器窗格新建一个 SSH 终端标签；每次打开都另起一个终端。
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use winc_backend::Target;
 use winc_config::connections::{ConnectionGroup, ConnectionRecord, Connections};
+use winc_editor::git::ASKPASS_ENDPOINT;
 use winc_i18n::t;
 
 use crate::app::git::form::{FormDialog, FormKind};
+use crate::app::git::question::Asker;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget, menu_below};
 use crate::app::{App, Focus, TextField, UserEvent};
+use crate::askpass::{Listener, Prompt, Question};
 use crate::layout::DialogPart;
 use cpui_render::Rect;
 
@@ -30,6 +36,29 @@ pub(crate) enum ConnectionHit {
     /// 打开连接：在主编辑区新建 SSH 终端。
     Open(String),
 }
+
+/// 连接终端的 `ssh` 发来的一条输入请求。
+pub(crate) struct TerminalQuestion {
+    /// 第几个连接终端（即 `Asker::Terminal` 的参数）。
+    pub(crate) asker: u64,
+    pub(crate) question: Question,
+}
+
+/// 勾选了「记住密码」、正在等待确认登录成功的终端登录密码。
+pub(crate) struct TerminalPassword {
+    /// 这次等待的票据号：过期的定时唤醒不会保存之后的一笔。
+    pub(crate) ticket: u64,
+    /// 是哪个连接终端询问的。
+    pub(crate) asker: u64,
+    /// 连接 ID，也是凭据管理器中的条目名。
+    pub(crate) connection: String,
+    /// `ssh` 提示中的 `用户@主机`。
+    pub(crate) login: String,
+    pub(crate) password: String,
+}
+
+/// 答复终端登录密码后等多久认为登录成功：`ssh` 被拒绝时会立即再次询问。
+const TERMINAL_PASSWORD_WAIT: Duration = Duration::from_secs(5);
 
 /// 本窗口「连接」视图的状态。
 #[derive(Default)]
@@ -827,6 +856,13 @@ impl App {
             return;
         };
         crate::credentials::forget_ssh(&record.id);
+        if self
+            .terminal_password
+            .as_ref()
+            .is_some_and(|pending| pending.connection == record.id)
+        {
+            self.terminal_password = None;
+        }
         if let Err(problem) = self.save_connections() {
             self.connection_ui.message = Some(problem);
             return;
@@ -864,7 +900,122 @@ impl App {
             return;
         }
         let args = connection_ssh_args(&record);
-        self.new_editor_terminal_ssh(cwd, args, record.name.clone());
+        let mut env: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        // 给这个终端的 `ssh` 一个只属于它的 askpass 端点：密码、口令和主机密钥的询问都经
+        // 本窗口的询问表单答复，不再在终端里直接输入（见 `poll_terminal_questions`）。
+        if let Some(proxy) = self.link.proxy.clone() {
+            let asker = self.terminal_asker_next;
+            let questions = self.terminal_questions.0.clone();
+            let connection = record.id.clone();
+            if let Some(listener) = Listener::bind(false, move |question| {
+                let _ = questions.send(TerminalQuestion { asker, question });
+                let _ = proxy.send_event(UserEvent::TerminalQuestion);
+            }) && let Some(askpass) = listener.askpass()
+            {
+                env.push((
+                    b"SSH_ASKPASS".to_vec(),
+                    os_bytes(askpass.program.as_os_str()),
+                ));
+                env.push((b"SSH_ASKPASS_REQUIRE".to_vec(), b"force".to_vec()));
+                env.push((
+                    ASKPASS_ENDPOINT.as_bytes().to_vec(),
+                    os_bytes(askpass.endpoint.as_os_str()),
+                ));
+                self.terminal_asker_next += 1;
+                self.terminal_askers.insert(asker, connection);
+                self.terminal_askpass.push(listener);
+            }
+        }
+        self.new_editor_terminal_ssh(cwd, args, record.name.clone(), env);
+    }
+
+    /// 处理连接终端的 `ssh` 送来的输入请求：先试保存的登录密码，其余交给询问表单。
+    pub(in crate::app) fn poll_terminal_questions(&mut self) {
+        while let Ok(item) = self.terminal_questions.1.try_recv() {
+            self.open_terminal_question(item);
+        }
+    }
+
+    fn open_terminal_question(&mut self, item: TerminalQuestion) {
+        let TerminalQuestion {
+            asker,
+            mut question,
+        } = item;
+        if let Prompt::SshPassword { account, host } = &question.prompt {
+            let login = format!("{account}@{host}");
+            // 再次询问登录密码：之前勾选「记住密码」的答复被服务器拒绝了，不再保存。
+            if self
+                .terminal_password
+                .as_ref()
+                .is_some_and(|pending| pending.asker == asker)
+            {
+                self.terminal_password = None;
+            }
+            // 已保存的密码只自动填一次：再次询问说明服务器拒绝了它，删掉以后交给用户。
+            if let Some(connection) = self.terminal_askers.get(&asker).cloned() {
+                if self.terminal_filled.contains(&asker) {
+                    crate::credentials::forget_ssh(&connection);
+                } else if let Some(saved) =
+                    saved_terminal_password(&self.connections, &connection, &login)
+                {
+                    self.terminal_filled.insert(asker);
+                    let _ = question.reply.send(saved);
+                    return;
+                }
+            }
+        }
+        if matches!(question.prompt, Prompt::SshPassword { .. }) && crate::credentials::available()
+        {
+            question.remember = Some(Arc::new(AtomicBool::new(false)));
+        }
+        self.open_question(Asker::Terminal(asker), question);
+    }
+
+    /// 用户在连接终端的密码询问中答复了：勾选了「记住密码」时先记下，稍后确认登录成功再保存。
+    pub(in crate::app) fn keep_terminal_password(
+        &mut self,
+        asker: u64,
+        login: String,
+        password: &str,
+        chosen: bool,
+    ) {
+        let Some(connection) = self.terminal_askers.get(&asker).cloned() else {
+            return;
+        };
+        if !chosen {
+            if self
+                .terminal_password
+                .as_ref()
+                .is_some_and(|pending| pending.asker == asker)
+            {
+                self.terminal_password = None;
+            }
+            return;
+        }
+        let ticket = self.terminal_password_ticket;
+        self.terminal_password_ticket += 1;
+        self.terminal_password = Some(TerminalPassword {
+            ticket,
+            asker,
+            connection,
+            login,
+            password: password.to_owned(),
+        });
+        self.spawn_blocking_then(UserEvent::TerminalPasswordSettled(ticket), || {
+            std::thread::sleep(TERMINAL_PASSWORD_WAIT);
+        });
+    }
+
+    /// 等待时限到了：没有被之后的再次询问取消的终端密码，现在确认登录成功并保存。
+    pub(in crate::app) fn settle_terminal_password(&mut self, ticket: u64) {
+        let Some(pending) = self
+            .terminal_password
+            .take_if(|pending| pending.ticket == ticket)
+        else {
+            return;
+        };
+        self.terminal_filled.remove(&pending.asker);
+        save_terminal_password(pending.connection, pending.login, pending.password);
     }
 }
 
@@ -952,6 +1103,45 @@ fn ordered_groups(
     let mut seen = HashSet::new();
     walk(groups, None, 0, &excluded, &mut seen, &mut out);
     out
+}
+
+/// 找连接 `connection` 已保存的登录密码：按连接稳定 ID 索引；旧版按目标字符串保存的也读。
+fn saved_terminal_password(
+    connections: &Connections,
+    connection: &str,
+    login: &str,
+) -> Option<String> {
+    let record = connections.connection(connection)?;
+    let mut keys = vec![connection.to_owned()];
+    let legacy = address_of(record);
+    if legacy != connection {
+        keys.push(legacy);
+    }
+    keys.iter()
+        .filter_map(|key| crate::credentials::find_ssh(key))
+        .find(|saved| saved.username == login)
+        .map(|saved| saved.password)
+}
+
+/// 在后台线程把终端登录密码按连接 ID 保存到系统凭据管理器。
+fn save_terminal_password(connection: String, login: String, password: String) {
+    let _ = std::thread::Builder::new()
+        .name("winc-credentials".into())
+        .spawn(move || {
+            crate::credentials::save_ssh(&connection, &login, &password);
+        });
+}
+
+/// 路径、环境变量按原样的字节传给终端辅助进程。
+#[cfg(unix)]
+fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    s.as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+    s.to_string_lossy().into_owned().into_bytes()
 }
 
 #[cfg(test)]
