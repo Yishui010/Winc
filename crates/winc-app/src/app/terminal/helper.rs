@@ -323,6 +323,7 @@ impl App {
             t.want_outputs.clear();
             t.want_into.clear();
             t.want_editor.clear();
+            t.want_launch.clear();
             t.want_groups = if t.groups.is_empty() {
                 Vec::new()
             } else {
@@ -570,6 +571,7 @@ impl App {
             let editors = std::mem::take(&mut t.want_editor);
             let columns = std::mem::take(&mut t.want_groups);
             let outputs = std::mem::take(&mut t.want_outputs);
+            let launches = std::mem::take(&mut t.want_launch);
             // 等着送的输入给建好以后要看的那个标签：新建的（排在最后），或者重开时原来看的那个。
             let target = t
                 .want_active
@@ -624,7 +626,11 @@ impl App {
                     .copied()
                     .flatten()
                     .map_or(size, |(_, size)| size);
-                let launch = launch(shell, dir.clone(), cfg!(windows), integrated);
+                let launch = launches
+                    .get(i)
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_else(|| launch(shell, dir.clone(), cfg!(windows), integrated));
                 let output = outputs_dir.as_deref().map(|outputs_dir| {
                     let saved = outputs.get(i).filter(|name| !name.is_empty());
                     output::start_output(outputs_dir, saved.map(String::as_str))
@@ -1155,13 +1161,13 @@ pub(super) enum Integration {
 }
 
 /// 新终端的启动方式：程序、参数和工作目录。
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Launch {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct Launch {
     /// 要运行的程序；`None` 表示用户的默认 shell。
-    pub(super) program: Option<Vec<u8>>,
-    pub(super) args: Vec<Vec<u8>>,
-    pub(super) login: bool,
-    pub(super) cwd: Vec<u8>,
+    pub(in crate::app) program: Option<Vec<u8>>,
+    pub(in crate::app) args: Vec<Vec<u8>>,
+    pub(in crate::app) login: bool,
+    pub(in crate::app) cwd: Vec<u8>,
 }
 
 /// 返回在目录 `cwd` 新建终端时的启动方式。

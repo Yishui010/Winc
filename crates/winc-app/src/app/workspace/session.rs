@@ -315,6 +315,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
+            SidebarView::Connections => Focus::Editor,
         };
         self.set_focus(focus);
 

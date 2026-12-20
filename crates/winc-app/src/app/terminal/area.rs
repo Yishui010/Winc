@@ -272,9 +272,57 @@ impl App {
         t.want_into.push(None);
         t.want_editor.resize(t.want.len(), None);
         t.want_editor.push(Some((drop, size)));
+        t.want_launch.resize(t.want.len(), None);
+        t.want_launch.push(None);
         t.want_groups.resize(t.want.len(), t.group_at);
         t.want_groups.push(group);
         t.want.push(Vec::new());
+        t.want_active = None;
+        self.start_terminal();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 在当前编辑器窗格的待建队列里加一个用指定 `ssh` 参数打开的终端标签 `name`。
+    ///
+    /// `cwd` 是连接目标的虚拟路径，用于标签的远程标记和以后重开；实际启动方式取自 `args`。
+    pub(in crate::app) fn new_editor_terminal_ssh(
+        &mut self,
+        cwd: Vec<u8>,
+        args: Vec<String>,
+        name: String,
+    ) {
+        if !self.terminal_enabled() {
+            return;
+        }
+        if self.terminal.crashed {
+            self.restart_terminal_tab();
+        }
+        let drop = TabDrop::Into {
+            pane: self.editor.panes.focused,
+            at: None,
+        };
+        let group = self.ensure_terminal_panel_group();
+        let size = self.editor_terminal_size();
+        let t = &mut self.terminal;
+        t.want_shells.resize(t.want.len(), None);
+        t.want_shells.push(None);
+        t.want_into.resize(t.want.len(), None);
+        t.want_into.push(None);
+        t.want_editor.resize(t.want.len(), None);
+        t.want_editor.push(Some((drop, size)));
+        t.want_names.resize(t.want.len(), String::new());
+        t.want_names.push(name);
+        t.want_launch.resize(t.want.len(), None);
+        t.want_launch.push(Some(super::helper::Launch {
+            program: Some(b"ssh".to_vec()),
+            args: args.into_iter().map(String::into_bytes).collect(),
+            login: false,
+            cwd: Vec::new(),
+        }));
+        t.want_groups.resize(t.want.len(), t.group_at);
+        t.want_groups.push(group);
+        t.want.push(cwd);
         t.want_active = None;
         self.start_terminal();
         self.relayout();

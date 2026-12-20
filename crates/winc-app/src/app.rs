@@ -5,6 +5,7 @@
 //! [`Action`](crate::keymap::Action)，或直接修改状态。
 
 pub(crate) mod animation;
+pub(crate) mod connections;
 pub(crate) mod diff;
 pub(crate) mod editor;
 mod fields;
@@ -1061,6 +1062,10 @@ pub struct App {
     pub git: git::GitState,
     /// 远程模块：正在进行的连接。
     pub remote: remote::RemoteState,
+    /// 连接地址簿：保存的 SSH 连接和分组（用户级数据，各窗口共用同一份文件）。
+    pub(crate) connections: winc_config::connections::Connections,
+    /// 本窗口「连接」视图的状态。
+    pub(crate) connection_ui: connections::ConnectionUi,
 
     // 右键菜单、关闭和退出
     /// 删除文件使用的函数：正常运行时移到废纸篓，测试中替换为直接删除，避免写入用户的废纸篓。

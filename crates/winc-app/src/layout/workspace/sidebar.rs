@@ -123,7 +123,7 @@ pub fn folded_tools(kept: usize) -> &'static [TreeTool] {
     &TreeTool::ALL[kept.min(TreeTool::ALL.len())..]
 }
 
-/// 侧栏显示的内容：文件树、全局搜索，或 Git 的提交视图。
+/// 侧栏显示的内容：文件树、全局搜索、连接地址簿，或 Git 的提交视图。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SidebarView {
     /// 文件树。
@@ -135,6 +135,8 @@ pub enum SidebarView {
     ///
     /// 只在 Git 模块开着、目录在仓库里时有。
     Commit,
+    /// 连接地址簿：保存的 SSH 连接和分组。
+    Connections,
 }
 
 impl SidebarView {
@@ -148,12 +150,17 @@ impl SidebarView {
             SidebarView::Commit => {
                 with_key(t!("workspace-sidebar-commit"), Some(Action::ShowCommit))
             }
+            SidebarView::Connections => with_key(t!("workspace-sidebar-connections"), None),
         }
     }
 }
 
-/// 总是有的两个侧栏视图。
-pub const BASE_VIEWS: [SidebarView; 2] = [SidebarView::Files, SidebarView::Search];
+/// 总是有的三个侧栏视图。
+pub const BASE_VIEWS: [SidebarView; 3] = [
+    SidebarView::Files,
+    SidebarView::Search,
+    SidebarView::Connections,
+];
 
 /// 返回窗口左端窗口按钮右侧第一个按钮的左边缘：侧栏收起时是侧栏开关，展开时是侧栏顶部的「文件」
 /// 切换。
@@ -174,11 +181,11 @@ pub(in crate::layout) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
 
 /// 本窗口侧栏的最小宽度，`left_end` 同 [`first_button_x`]。
 ///
-/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和三段视图切换（见 [`view_tabs`]）
+/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和四段视图切换（见 [`view_tabs`]）
 /// 并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
 pub fn min_panel_width(left_end: f32) -> f32 {
     let toggle = first_button_x(icons::SIDEBAR_WIDTH, left_end) + BUTTON;
-    let track = 3.0 * SEGMENT_W + 2.0 * SEGMENT_SPACING + 4.0;
+    let track = 4.0 * SEGMENT_W + 3.0 * SEGMENT_SPACING + 4.0;
     let needed = toggle + SEGMENT_GAP + track + 8.0 + ISLAND_GAP / 2.0 + 3.0;
     needed.ceil().max(MIN_PANEL_WIDTH)
 }

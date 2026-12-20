@@ -158,7 +158,10 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
         | FormKind::RenameGroup(_)
-        | FormKind::AddRepository => {
+        | FormKind::AddRepository
+        | FormKind::Connection { .. }
+        | FormKind::ConnectionGroup { .. }
+        | FormKind::ImportConnections(_) => {
             return draw_question(app, frame, layout);
         }
         FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {

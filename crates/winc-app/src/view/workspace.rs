@@ -2,6 +2,7 @@
 
 use super::*;
 
+pub(super) mod connections;
 pub(super) mod diagnostics;
 mod no_folder;
 pub(super) mod outline;

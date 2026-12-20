@@ -185,6 +185,106 @@ impl QuestionView {
         }
     }
 
+    /// 返回新建（`editing` 为假）或编辑连接的对话框内容：名称、地址和分组名。
+    pub(crate) fn connection(editing: bool) -> QuestionView {
+        let input = |label, placeholder| QuestionInput { label, placeholder };
+        QuestionView {
+            title: match editing {
+                true => t!("connections-connection-edit-title"),
+                false => t!("connections-connection-new-title"),
+            }
+            .to_owned(),
+            message: None,
+            message_lines: 0,
+            values: Vec::new(),
+            inputs: vec![
+                input(
+                    t!("connections-name-label"),
+                    t!("connections-name-placeholder"),
+                ),
+                input(
+                    t!("connections-address-label"),
+                    t!("connections-address-placeholder"),
+                ),
+                input(
+                    t!("connections-group-label"),
+                    t!("connections-group-placeholder"),
+                ),
+            ],
+            confirm: t!("connections-save"),
+            remember: "",
+        }
+    }
+
+    /// 返回新建（`editing` 为假）或编辑分组的对话框内容：分组名和上级分组名。
+    pub(crate) fn connection_group(editing: bool) -> QuestionView {
+        let input = |label, placeholder| QuestionInput { label, placeholder };
+        QuestionView {
+            title: match editing {
+                true => t!("connections-group-edit-title"),
+                false => t!("connections-group-new-title"),
+            }
+            .to_owned(),
+            message: None,
+            message_lines: 0,
+            values: Vec::new(),
+            inputs: vec![
+                input(
+                    t!("connections-group-name-label"),
+                    t!("connections-group-name-placeholder"),
+                ),
+                input(
+                    t!("connections-parent-label"),
+                    t!("connections-parent-placeholder"),
+                ),
+            ],
+            confirm: t!("connections-save"),
+            remember: "",
+        }
+    }
+
+    /// 返回「从 SSH 配置导入」的对话框内容：候选清单和一个输入框。
+    pub(crate) fn import_connections(
+        import: &crate::app::connections::ConnectionImport,
+    ) -> QuestionView {
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(error) = &import.error {
+            lines.push(error.clone());
+        }
+        for (at, candidate) in import.candidates.iter().enumerate() {
+            let port = candidate
+                .port
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            let host = match candidate.host.contains(':') {
+                true => format!("[{}]", candidate.host),
+                false => candidate.host.clone(),
+            };
+            lines.push(format!(
+                "{}. {} — {}@{host}{port}",
+                at + 1,
+                candidate.alias,
+                candidate.user
+            ));
+        }
+        if lines.is_empty() {
+            lines.push(t!("connections-import-empty").to_owned());
+        }
+        let message_lines = lines.len().min(16);
+        QuestionView {
+            title: t!("connections-import-title").to_owned(),
+            message: Some(lines.join("\n")),
+            message_lines,
+            values: Vec::new(),
+            inputs: vec![QuestionInput {
+                label: t!("connections-import-label"),
+                placeholder: t!("connections-import-placeholder"),
+            }],
+            confirm: t!("connections-import-confirm"),
+            remember: "",
+        }
+    }
+
     /// 返回 `prompt` 对应的对话框内容；`origin` 是提出请求的远端主机，排在只读信息的第一行。
     ///
     /// 远端主机上的命令提出的请求，答复会发到那台主机；提示的文字也由它给出，可以写成任何

@@ -384,6 +384,9 @@ impl TerminalPanel {
             if i < self.want_editor.len() {
                 self.want_editor.remove(i);
             }
+            if i < self.want_launch.len() {
+                self.want_launch.remove(i);
+            }
             removed = true;
         }
         if removed {

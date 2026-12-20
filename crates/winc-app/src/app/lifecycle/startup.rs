@@ -254,6 +254,8 @@ impl App {
                 git
             },
             remote: Default::default(),
+            connections: winc_config::connections::Connections::load(),
+            connection_ui: Default::default(),
             trash: crate::system::move_to_trash,
             closing: Default::default(),
             ask_on_quit: Arc::new(AtomicBool::new(false)),

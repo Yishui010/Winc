@@ -63,6 +63,12 @@ pub(crate) enum FormKind {
     ForwardPort(winc_backend::Target),
     /// 推送或拉取：远程、分支、会送出或带来的提交；推送可一并推送标签，拉取可选变基。
     Transfer(Box<TransferForm>),
+    /// 新建连接，或修改 `editing` 的保存连接。
+    Connection { editing: Option<String> },
+    /// 新建连接分组，或修改 `editing` 的分组。
+    ConnectionGroup { editing: Option<String> },
+    /// 从 `~/.ssh/config` 导入连接。
+    ImportConnections(crate::app::connections::ConnectionImport),
 }
 
 /// 推送或拉取对话框的方向。
@@ -119,6 +125,11 @@ impl FormKind {
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
+            FormKind::Connection { editing } => Some(QuestionView::connection(editing.is_some())),
+            FormKind::ConnectionGroup { editing } => {
+                Some(QuestionView::connection_group(editing.is_some()))
+            }
+            FormKind::ImportConnections(import) => Some(QuestionView::import_connections(import)),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -557,6 +568,34 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
+            FormKind::Connection { .. } => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("connections-save"),
+                enabled: !dialog.name.text().trim().is_empty()
+                    && !dialog.second.text().trim().is_empty(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
+            FormKind::ConnectionGroup { .. } => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("connections-save"),
+                enabled: !dialog.name.text().trim().is_empty(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
+            FormKind::ImportConnections(import) => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("connections-import-confirm"),
+                enabled: !import.candidates.is_empty(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
             FormKind::Question(prompt, _) => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -782,6 +821,18 @@ impl App {
             self.submit_new_plugin();
             return;
         }
+        if matches!(dialog.kind, FormKind::Connection { .. }) {
+            self.submit_connection();
+            return;
+        }
+        if matches!(dialog.kind, FormKind::ConnectionGroup { .. }) {
+            self.submit_connection_group();
+            return;
+        }
+        if matches!(dialog.kind, FormKind::ImportConnections(_)) {
+            self.submit_import_connections();
+            return;
+        }
         if matches!(dialog.kind, FormKind::ForwardPort(_)) {
             self.submit_forward_port();
             return;
@@ -840,7 +891,10 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
-            | FormKind::AddRepository => {}
+            | FormKind::AddRepository
+            | FormKind::Connection { .. }
+            | FormKind::ConnectionGroup { .. }
+            | FormKind::ImportConnections(_) => {}
             FormKind::Clone(_) => self.submit_clone(),
             FormKind::Transfer(form) => {
                 let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());

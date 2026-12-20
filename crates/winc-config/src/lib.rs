@@ -5,6 +5,7 @@
 //! `state.json` 中。写入都先写临时文件并落盘，再改名覆盖。
 
 mod config;
+pub mod connections;
 mod lsp_command;
 pub use lsp_command::LspCommand;
 pub mod files;
