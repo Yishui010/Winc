@@ -562,16 +562,6 @@ impl App {
                     self.request_redraw();
                 }
             }
-            MenuTarget::TerminalTheme => {
-                if let MenuCommand::TerminalTheme(i) = command
-                    && let Some(&choice) = winc_config::ThemeChoice::ALL.get(i)
-                {
-                    self.config.terminal_theme = Some(choice);
-                    self.terminal_theme_changed();
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
             MenuTarget::FileOutline => {
                 if let MenuCommand::OutlineItem(i) = command {
                     self.jump_to_outline(i);

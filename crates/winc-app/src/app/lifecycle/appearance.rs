@@ -145,13 +145,9 @@ impl App {
         Arc::clone(&self.themes.list(dark)[self.theme_slot(dark)].palette)
     }
 
-    /// 终端内容区使用的配色：按 `terminal.theme` 跟随窗口主题，或固定使用已选的浅色/深色主题。
+    /// 终端内容区使用的配色：与编辑器相同的当前生效主题。
     pub(crate) fn terminal_palette(&self) -> Arc<Palette> {
-        match self.config.terminal_theme {
-            Some(ThemeChoice::Light) => self.theme_palette(false),
-            Some(ThemeChoice::Dark) => self.theme_palette(true),
-            Some(ThemeChoice::Auto) | None => Arc::clone(&self.palette),
-        }
+        Arc::clone(&self.palette)
     }
 
     /// 切到 `theme` 对应的主题，终端跟着换配色。
@@ -281,16 +277,11 @@ pub(crate) fn windows_desktop_text_settings(
 /// 返回配置中的编辑区字体、界面字体和终端字体的列表；未配置时为空。
 ///
 /// 未配置时渲染层使用内置的系统字体路径表。按名字查询 CoreText 一次约 4–7 ms，
-/// 路径表只需几次 `stat`，因此未配置时不调用 CoreText。终端字体与编辑区字体相同时同样为
-/// 空，不重复加载。
+/// 路径表只需几次 `stat`，因此未配置时不调用 CoreText。终端跟随编辑器，字体列表与
+/// 编辑区相同。
 pub(in crate::app) fn font_specs(config: &Config) -> [Vec<FontSpec>; 3] {
-    let terminal = configured_fonts(&config.terminal_font);
     let editor = configured_fonts(&config.editor_font);
-    let terminal = if terminal == editor {
-        Vec::new()
-    } else {
-        terminal
-    };
+    let terminal = editor.clone();
     [editor, configured_fonts(&config.ui_font), terminal]
 }
 
@@ -302,14 +293,6 @@ pub(in crate::app) fn ui_font_weight(config: &Config) -> u16 {
 /// 返回编辑区等宽文字的字重（`editor.fontWeight`），未配置时为 400。
 pub(in crate::app) fn editor_font_weight(config: &Config) -> u16 {
     config.editor_font_weight.unwrap_or(Config::FONT_WEIGHT)
-}
-
-/// 返回终端文字的字重（`terminal.fontWeight`）；未设置时同编辑区字重，因为终端默认使用
-/// 编辑区的字体。
-pub(in crate::app) fn terminal_font_weight(config: &Config) -> u16 {
-    config
-        .terminal_font_weight
-        .unwrap_or_else(|| editor_font_weight(config))
 }
 
 /// 返回界面与编辑区文字的字重；终端的字重在终端的字体组中（见 [`font_set`]）。
@@ -338,8 +321,8 @@ pub(crate) fn font_set(config: &Config) -> FontSet {
         .then(crate::cjk_language)
         .flatten()
         .map(str::to_owned);
-    // 终端未单独配置字体时字体组为空，使用编辑区的字体。
-    let terminal = FontStack::monospaced(terminal).weight(FontWeight(terminal_font_weight(config)));
+    // 终端跟随编辑器：字体列表与字重都取自编辑区。
+    let terminal = FontStack::monospaced(terminal).weight(FontWeight(editor_font_weight(config)));
     let terminal = fonts.add(terminal);
     let prose = fonts.add(FontStack::proportional(configured_fonts(
         &config.markdown_font,

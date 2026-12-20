@@ -317,9 +317,6 @@ impl App {
             MenuTarget::RightClick => (0..winc_config::TerminalRightClick::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::RightClick(i), true))
                 .collect(),
-            MenuTarget::TerminalTheme => (0..winc_config::ThemeChoice::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::TerminalTheme(i), true))
-                .collect(),
             MenuTarget::FileOutline => {
                 const MAX_OUTLINE_ITEMS: usize = 300;
                 let count = self.panels.outline.items.len().min(MAX_OUTLINE_ITEMS);
@@ -1250,7 +1247,6 @@ impl App {
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::RightClick
-                | MenuTarget::TerminalTheme
                 | MenuTarget::Font(_)
                 | MenuTarget::LspServer(..)
                 | MenuTarget::Tool(..)
@@ -1286,7 +1282,6 @@ impl App {
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
             MenuTarget::RightClick => Some(Setting::TerminalRightClick),
-            MenuTarget::TerminalTheme => Some(Setting::TerminalTheme),
             MenuTarget::Font(setting) => Some(setting),
             _ => None,
         };

@@ -100,19 +100,13 @@ impl Setting {
                 winc_config::plugin::SettingType::Flags => SettingControl::Checks,
                 _ => SettingControl::Command,
             },
-            Setting::EditorFont
-            | Setting::UiFont
-            | Setting::TerminalFont
-            | Setting::MarkdownFont => SettingControl::Font,
+            Setting::EditorFont | Setting::UiFont | Setting::MarkdownFont => SettingControl::Font,
             Setting::EditorSize
             | Setting::EditorLineHeight
             | Setting::EditorFontWeight
             | Setting::UiSize
             | Setting::FontWeight
             | Setting::BackgroundOpacity
-            | Setting::TerminalSize
-            | Setting::TerminalLineHeight
-            | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::TabWidth
             | Setting::MaxTabs
@@ -281,7 +275,6 @@ impl Setting {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::TerminalCursorStyle
-            | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::TerminalRightClick
             | Setting::GitOpenWorktree

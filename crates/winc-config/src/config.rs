@@ -58,8 +58,7 @@ pub struct Config {
     ///
     /// 行高为字号乘该值后取整到整像素，随字号一同缩放。可用范围见 [`Config::LINE_HEIGHT_RANGE`]。
     pub editor_line_height: Option<f32>,
-    /// 编辑区等宽文字的字重，默认为 400，与界面字重无关；终端未设置 `terminal.fontWeight` 时
-    /// 同样使用该字重。
+    /// 编辑区等宽文字的字重，默认为 400，与界面字重无关；终端同样使用该字重。
     ///
     /// 可用范围见 [`Config::FONT_WEIGHT_RANGE`]。
     pub editor_font_weight: Option<u16>,
@@ -88,7 +87,7 @@ pub struct Config {
     /// 可用范围见 [`Config::ZOOM_RANGE`]。
     pub ui_zoom: Option<u16>,
     /// 界面文字的字重，默认为 400（各字体自身的字重）；范围见 [`Config::FONT_WEIGHT_RANGE`]。
-    /// 编辑区和终端的字重分别由 `editor.fontWeight`、`terminal.fontWeight` 设置。
+    /// 编辑区和终端的字重由 `editor.fontWeight` 设置。
     pub ui_font_weight: Option<u16>,
     /// 窗口背景图片的路径；没写时没有背景图。
     pub ui_background_image: Option<String>,
@@ -365,25 +364,11 @@ pub struct Config {
     /// Vim 模式下的映射，按配置文件中的顺序。
     pub vim_keys: Vec<VimMapping>,
     /// 是否启用终端模块（编辑区下方的终端面板），默认为否。
+    ///
+    /// 终端的字体、字号、字重、行高与配色跟随编辑器当前的生效值，没有独立的外观设置。
     pub terminal_enabled: Option<bool>,
-    /// 终端的等宽字体，写法同 [`Config::editor_font`]；未设置时与编辑区相同。
-    pub terminal_font: Option<String>,
-    /// 终端的字号（点）；未设置时用编辑区的默认字号，不随编辑区字号变化。
-    ///
-    /// 可用范围同 [`Config::EDITOR_SIZE_RANGE`]。
-    pub terminal_size: Option<f32>,
-    /// 终端行高与字号之比；未设置时为 20/13，即 13 号字配 20 像素的行高。
-    ///
-    /// 行高为字号乘该值后取整到整像素。可用范围同 [`Config::LINE_HEIGHT_RANGE`]。
-    pub terminal_line_height: Option<f32>,
-    /// 终端文字的字重；未设置时跟随编辑区字重（[`Config::editor_font_weight`]）。
-    ///
-    /// 可用范围见 [`Config::FONT_WEIGHT_RANGE`]。
-    pub terminal_font_weight: Option<u16>,
     /// 程序未指定时使用的终端光标形状，默认为方块。
     pub terminal_cursor_style: Option<CursorStyle>,
-    /// 终端的外观配色（`auto` 跟随主题、`light` 浅色、`dark` 深色），默认跟随主题。
-    pub terminal_theme: Option<ThemeChoice>,
     /// 程序未指定时终端光标是否闪烁，默认为是。
     pub terminal_cursor_blinking: Option<bool>,
     /// 终端回滚缓冲的行数。

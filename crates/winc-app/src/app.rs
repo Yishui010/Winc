@@ -68,10 +68,7 @@ pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, AlertParts, InAppAlert};
 #[cfg(windows)]
 pub(crate) use lifecycle::appearance::windows_desktop_text_settings;
-use lifecycle::appearance::{
-    editor_font_weight, font_specs, forced_theme, terminal_font_weight, ui_font_weight,
-    unusable_font,
-};
+use lifecycle::appearance::{editor_font_weight, forced_theme, ui_font_weight, unusable_font};
 pub(crate) use lifecycle::appearance::{font_set, new_font_system};
 pub(crate) use lifecycle::backup::{
     Prepared, prepare_restore, restore_at_launch, restore_prepared,

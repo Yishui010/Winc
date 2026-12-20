@@ -344,18 +344,8 @@ pub enum Setting {
     TerminalPosition,
     /// 终端标签的位置：顶部或右侧。
     TerminalTabPosition,
-    /// 终端字体。
-    TerminalFont,
-    /// 终端字号。
-    TerminalSize,
-    /// 终端行高与字号之比（`terminal.lineHeight`）。
-    TerminalLineHeight,
-    /// 终端字重（`terminal.fontWeight`）。
-    TerminalFontWeight,
     /// 终端默认光标形状（`terminal.cursorStyle`）。
     TerminalCursorStyle,
-    /// 终端外观配色（跟随主题 / 浅色 / 深色）。
-    TerminalTheme,
     /// 终端默认光标是否闪烁（`terminal.cursorBlinking`）。
     TerminalCursorBlinking,
     /// 终端中选中文字时自动复制。

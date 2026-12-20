@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// 放大或缩小字号（`⌘+` `⌘−`），`⌘0` 还原（`up` 为 `None`）。
     ///
-    /// 焦点在终端时调整终端字号，否则调整编辑区字号，两者互不影响；还原即回到默认字号。改动
+    /// 调整编辑区字号，终端的外观跟随编辑器，与编辑区共用字号；还原即回到默认字号。改动
     /// 写回配置，界面字号不变。
     pub(in crate::app) fn step_font_size(&mut self, up: Option<bool>) {
         // 当前标签是 PDF 或图片时缩放预览。
@@ -16,34 +16,23 @@ impl App {
         self.step_font_size_in(self.focus.in_terminal(), up);
     }
 
-    /// 同 [`Self::step_font_size`]，由 `terminal` 指定调整终端还是编辑区的字号。
-    pub(in crate::app) fn step_font_size_in(&mut self, terminal: bool, up: Option<bool>) {
-        let pick = |fonts: ViewFonts| if terminal { fonts.terminal } else { fonts.code };
-        let current = pick(ViewFonts::of(&self.config));
+    /// 同 [`Self::step_font_size`]，`terminal` 表示触发时焦点在终端还是编辑区。
+    ///
+    /// 终端跟随编辑器，两者共用编辑区字号；`terminal` 仅用于提示文案。
+    pub(in crate::app) fn step_font_size_in(&mut self, _terminal: bool, up: Option<bool>) {
+        let current = ViewFonts::of(&self.config).code;
         let next = up.map(|up| step(current, up, Config::EDITOR_SIZE_RANGE));
         if next == Some(current) {
             let size = current.to_string();
-            self.flash(if terminal {
-                t!("settings-terminal-font-size-limit", size = size)
-            } else {
-                t!("settings-font-size-limit", size = size)
-            });
+            self.flash(t!("settings-font-size-limit", size = size));
             return;
         }
-        if terminal {
-            self.config.terminal_size = next;
-        } else {
-            self.config.editor_size = next;
-        }
+        self.config.editor_size = next;
 
-        let size = pick(ViewFonts::of(&self.config)).to_string();
+        let size = ViewFonts::of(&self.config).code.to_string();
         self.apply_font_sizes();
         self.save_config();
-        self.flash(if terminal {
-            t!("settings-terminal-font-size", size = size)
-        } else {
-            t!("settings-font-size", size = size)
-        });
+        self.flash(t!("settings-font-size", size = size));
     }
 
     /// 按档位（[`ZOOM_STEPS`]）放大或缩小界面（`up` 为 `true` 时放大），`up` 为 `None` 时还原为

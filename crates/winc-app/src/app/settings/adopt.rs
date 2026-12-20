@@ -20,11 +20,9 @@ impl App {
         let zoom = old.ui_zoom != new.ui_zoom;
         let fonts = (old.editor_font != new.editor_font || old.ui_font != new.ui_font)
             || (old.editor_size != new.editor_size || old.ui_size != new.ui_size)
-            || (old.terminal_font != new.terminal_font || old.terminal_size != new.terminal_size)
             || (old.markdown_font != new.markdown_font || old.markdown_size != new.markdown_size)
             || (old.ui_font_weight != new.ui_font_weight
-                || old.editor_font_weight != new.editor_font_weight
-                || old.terminal_font_weight != new.terminal_font_weight);
+                || old.editor_font_weight != new.editor_font_weight);
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
             || old.light_theme != new.light_theme;
         let tab_width = (old.tab_width != new.tab_width)
@@ -95,7 +93,6 @@ impl App {
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
-        let terminal_theme = old.terminal_theme != new.terminal_theme;
         if old.remote_hosts != new.remote_hosts
             || old.remote_server_dir != new.remote_server_dir
             || old.remote_env != new.remote_env
@@ -106,17 +103,12 @@ impl App {
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
             let _ = self.apply_fonts();
-        } else if old.editor_line_height != new.editor_line_height
-            || old.terminal_line_height != new.terminal_line_height
-        {
+        } else if old.editor_line_height != new.editor_line_height {
             // 行高只影响度量和排版，不必重新加载字体。
             self.apply_font_sizes();
         }
         if zoom {
             self.apply_zoom();
-        }
-        if terminal_theme {
-            self.terminal_theme_changed();
         }
         if let Some(width) = tab_width {
             self.editor.tab_width = width;

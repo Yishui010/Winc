@@ -1037,10 +1037,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             plugin_placeholder.as_str(),
         ),
         Setting::UiFont => (app.config.ui_font.clone(), t!("settings-font-default")),
-        Setting::TerminalFont => (
-            app.config.terminal_font.clone(),
-            t!("settings-terminal-font-default"),
-        ),
         Setting::MarkdownFont => (
             app.config.markdown_font.clone(),
             t!("settings-markdown-font-default"),

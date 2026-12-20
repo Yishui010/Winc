@@ -388,21 +388,8 @@ impl SettingsPage {
                         ],
                     ),
                     group(
-                        t!("settings-group-font"),
-                        vec![
-                            S::TerminalFont,
-                            S::TerminalSize,
-                            S::TerminalLineHeight,
-                            S::TerminalFontWeight,
-                        ],
-                    ),
-                    group(
                         t!("settings-group-cursor"),
-                        vec![
-                            S::TerminalTheme,
-                            S::TerminalCursorStyle,
-                            S::TerminalCursorBlinking,
-                        ],
+                        vec![S::TerminalCursorStyle, S::TerminalCursorBlinking],
                     ),
                     group(
                         t!("settings-group-panel"),
@@ -729,17 +716,13 @@ impl Setting {
             | S::LspInitializeTimeout
             | S::LspCommand(..)
             | S::AddLspLanguage => SettingsPage::LanguageServices,
-            S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
+            S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition => {
                 SettingsPage::Terminal
             }
-            S::TerminalSize
-            | S::TerminalLineHeight
-            | S::TerminalFontWeight
-            | S::TerminalCopyOnSelect => SettingsPage::Terminal,
-            S::TerminalRightClick
-            | S::TerminalTheme
-            | S::TerminalCursorStyle
-            | S::TerminalCursorBlinking => SettingsPage::Terminal,
+            S::TerminalCopyOnSelect => SettingsPage::Terminal,
+            S::TerminalRightClick | S::TerminalCursorStyle | S::TerminalCursorBlinking => {
+                SettingsPage::Terminal
+            }
             S::TerminalConfirmClose
             | S::TerminalStartFolder
             | S::TerminalPrompt

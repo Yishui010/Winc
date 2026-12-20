@@ -212,21 +212,6 @@ impl App {
                 if matches!(
                     &self.overlays.context_menu,
                     Some(ContextMenu {
-                        target: MenuTarget::Font(Setting::TerminalFont),
-                        ..
-                    })
-                ) =>
-            {
-                MenuLabel {
-                    title: t!("settings-terminal-font-default").to_owned(),
-                    subtitle: None,
-                    tooltip: None,
-                }
-            }
-            MenuCommand::FontDefault
-                if matches!(
-                    &self.overlays.context_menu,
-                    Some(ContextMenu {
                         target: MenuTarget::Font(Setting::MarkdownFont),
                         ..
                     })

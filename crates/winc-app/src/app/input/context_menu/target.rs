@@ -115,8 +115,6 @@ pub enum MenuTarget {
     OptionAsMeta,
     /// 设置的终端页中的「右键单击」。
     RightClick,
-    /// 设置中终端「终端外观」菜单。
-    TerminalTheme,
     /// 状态栏当前文件项的大纲菜单。
     FileOutline,
     /// 设置中字体一行的下拉按钮。

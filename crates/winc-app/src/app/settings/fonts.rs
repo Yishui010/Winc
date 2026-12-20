@@ -19,12 +19,7 @@ impl App {
     ///
     /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
     pub(super) fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
-        let fonts = [
-            Setting::EditorFont,
-            Setting::UiFont,
-            Setting::TerminalFont,
-            Setting::MarkdownFont,
-        ];
+        let fonts = [Setting::EditorFont, Setting::UiFont, Setting::MarkdownFont];
         fonts
             .into_iter()
             .filter(|setting| setting.page() == page)
@@ -35,7 +30,6 @@ impl App {
     pub(in crate::app) fn font_value(&self, setting: Setting) -> &Option<String> {
         match setting {
             Setting::UiFont => &self.config.ui_font,
-            Setting::TerminalFont => &self.config.terminal_font,
             Setting::MarkdownFont => &self.config.markdown_font,
             _ => &self.config.editor_font,
         }
@@ -45,7 +39,6 @@ impl App {
     pub(super) fn font_setting(&mut self, setting: Setting) -> &mut Option<String> {
         match setting {
             Setting::UiFont => &mut self.config.ui_font,
-            Setting::TerminalFont => &mut self.config.terminal_font,
             Setting::MarkdownFont => &mut self.config.markdown_font,
             _ => &mut self.config.editor_font,
         }

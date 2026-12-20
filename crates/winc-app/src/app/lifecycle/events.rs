@@ -199,19 +199,12 @@ impl ApplicationHandler<UserEvent> for App {
         let theme = theme.or_else(|| window.theme()).unwrap_or(Theme::Dark);
         self.palette = self.theme_palette(theme == Theme::Dark);
 
-        let [_, _, terminal] = font_specs(&self.config);
-
         // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
         // 字体名，用户只能看到设置未生效而不知道原因。仅在配置了字体时才解析字体。
-        // 列表中的字体逐个检查，提示第一个不可用的；终端字体与编辑区字体相同时不重复提示。
+        // 列表中的字体逐个检查，提示第一个不可用的。终端跟随编辑器，不单独列出。
         let missing: Vec<String> = [
             ("editor.font", &self.config.editor_font, true),
             ("ui.font", &self.config.ui_font, true),
-            (
-                "terminal.font",
-                &self.config.terminal_font,
-                !terminal.is_empty(),
-            ),
             ("markdown.font", &self.config.markdown_font, true),
         ]
         .into_iter()

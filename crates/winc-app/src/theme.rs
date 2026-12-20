@@ -751,45 +751,45 @@ pub struct ViewFonts {
     pub code: f32,
     /// 编辑区行高；行号与坐标的换算以该值为准。
     pub line_height: f32,
-    /// 终端的字号。
+    /// 终端的字号；与编辑区相同（终端外观跟随编辑器）。
     pub terminal: f32,
-    /// 终端的行高，算法与编辑区行高相同。
+    /// 终端的行高；与编辑区相同。
     pub terminal_line_height: f32,
 }
 
 impl ViewFonts {
-    /// 按编辑区字号 `code`、界面字号 `ui` 和终端字号 `terminal` 算出整套度量。
+    /// 按编辑区字号 `code`、界面字号 `ui` 算出整套度量。
     ///
     /// 行高取整到整像素：否则基线会落在半像素位置，相邻两行字形的浓淡不一致。
     ///
     /// 次要文字和徽章与界面字号保持固定的差值（与默认值相同），下限分别为 8 像素和 7 像素。
     /// 不按比例缩放：界面字号为 14 时按比例算出 12.92，字形落不到整像素上，笔画发虚，
     /// 看起来和其他文字粗细不一。
-    pub fn new(code: f32, ui: f32, terminal: f32) -> ViewFonts {
+    ///
+    /// 终端跟随编辑区：字号、行高都与编辑区相同。
+    pub fn new(code: f32, ui: f32) -> ViewFonts {
+        let line_height = line_height(code, LINE_HEIGHT_RATIO);
         ViewFonts {
             ui,
             ui_small: (ui - (UI_FONT - UI_FONT_SMALL)).max(8.0),
             initials: (ui - (UI_FONT - INITIALS_FONT)).max(7.0),
             code,
-            line_height: line_height(code, LINE_HEIGHT_RATIO),
-            terminal,
-            terminal_line_height: line_height(terminal, LINE_HEIGHT_RATIO),
+            line_height,
+            terminal: code,
+            terminal_line_height: line_height,
         }
     }
 
     /// 按 `config` 中的字号和行高算出整套度量，未设置的用默认值。
     ///
-    /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
-    /// 字号变化。`editor.lineHeight` 与 `terminal.lineHeight` 分别改变编辑区和终端行高与字号的比值。
+    /// 终端跟随编辑区：字号与编辑区相同，行高同样取 `editor.lineHeight`。
     pub fn of(config: &winc_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
-        let mut fonts = ViewFonts::new(code, ui, config.terminal_size.unwrap_or(CODE_FONT));
+        let mut fonts = ViewFonts::new(code, ui);
         if let Some(ratio) = config.editor_line_height {
             fonts.line_height = line_height(code, ratio);
-        }
-        if let Some(ratio) = config.terminal_line_height {
-            fonts.terminal_line_height = line_height(fonts.terminal, ratio);
+            fonts.terminal_line_height = fonts.line_height;
         }
         fonts
     }
@@ -802,7 +802,7 @@ fn line_height(size: f32, ratio: f32) -> f32 {
 
 impl Default for ViewFonts {
     fn default() -> Self {
-        ViewFonts::new(CODE_FONT, UI_FONT, CODE_FONT)
+        ViewFonts::new(CODE_FONT, UI_FONT)
     }
 }
 
@@ -1072,3 +1072,26 @@ pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
 /// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
 /// 加上按钮间的 `BUTTON_GAP`，共 16。
 pub const LEFT_BUTTONS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winc_config::Config;
+
+    #[test]
+    fn terminal_fonts_follow_the_editor() {
+        let defaults = ViewFonts::of(&Config::default());
+        assert_eq!(defaults.terminal, defaults.code);
+        assert_eq!(defaults.terminal_line_height, defaults.line_height);
+
+        let config = Config {
+            editor_size: Some(15.0),
+            editor_line_height: Some(1.5),
+            ..Config::default()
+        };
+        let fonts = ViewFonts::of(&config);
+        assert_eq!(fonts.code, 15.0);
+        assert_eq!(fonts.terminal, fonts.code);
+        assert_eq!(fonts.terminal_line_height, fonts.line_height);
+    }
+}
