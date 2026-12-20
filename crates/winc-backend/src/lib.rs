@@ -13,6 +13,7 @@ pub mod host_path;
 pub mod local;
 mod path;
 pub mod remote;
+pub mod sftp;
 mod target;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
