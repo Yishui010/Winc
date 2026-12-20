@@ -57,6 +57,17 @@ pub(crate) struct TerminalPassword {
     pub(crate) password: String,
 }
 
+/// 勾选了「记住密码」、正在等待确认口令正确的连接私钥口令。
+pub(crate) struct TerminalPassphrase {
+    /// 这次等待的票据号：过期的定时唤醒不会保存之后的一笔。
+    pub(crate) ticket: u64,
+    /// 是哪个连接终端（或 SFTP 面板）询问的。
+    pub(crate) asker: u64,
+    /// 连接 ID，也是凭据管理器中的条目名。
+    pub(crate) connection: String,
+    pub(crate) passphrase: String,
+}
+
 /// 答复终端登录密码后等多久认为登录成功：`ssh` 被拒绝时会立即再次询问。
 const TERMINAL_PASSWORD_WAIT: Duration = Duration::from_secs(5);
 
@@ -132,6 +143,107 @@ fn parse_address(text: &str) -> Option<(String, String, Option<u16>)> {
         return None;
     }
     Some((user.to_owned(), host.to_owned(), target.port()))
+}
+
+/// 把私钥文件输入展开成本机路径：`~/`（或 `~\`）相对用户主目录，其余按原样。
+pub(crate) fn expand_identity_file(text: &str) -> Option<std::path::PathBuf> {
+    let text = text.trim();
+    let rest = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\"));
+    match rest {
+        Some(rest) => Some(crate::app::workspace::picker::home_dir()?.join(rest)),
+        None => Some(std::path::PathBuf::from(text)),
+    }
+}
+
+/// 检查私钥文件输入：留空表示交给系统 OpenSSH 自动选择；填写时必须是绝对路径（或以 `~/` 开头），
+/// 且是当前可读的文件。返回错误原因。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只读本机私钥文件：校验它存在、是文件且可读"
+)]
+pub(crate) fn identity_file_problem(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let path = match text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
+        Some(rest) => match crate::app::workspace::picker::home_dir() {
+            Some(home) => home.join(rest),
+            None => return Some(t!("connections-identity-missing", path = text).to_owned()),
+        },
+        None => {
+            let path = std::path::PathBuf::from(text);
+            if !path.is_absolute() && !text.starts_with('/') {
+                return Some(t!("connections-identity-absolute").to_owned());
+            }
+            path
+        }
+    };
+    let shown = path.display().to_string();
+    match std::fs::metadata(&path) {
+        Err(_) => Some(t!("connections-identity-missing", path = shown).to_owned()),
+        Ok(metadata) if !metadata.is_file() => {
+            Some(t!("connections-identity-not-file", path = shown).to_owned())
+        }
+        Ok(_) if std::fs::File::open(&path).is_err() => {
+            Some(t!("connections-identity-unreadable", path = shown).to_owned())
+        }
+        Ok(_) => None,
+    }
+}
+
+/// 有私钥文件时给 `ssh` 加的参数：只用这一份密钥，不再试其他文件。
+pub(crate) fn identity_file_args(record: &ConnectionRecord) -> Vec<String> {
+    let Some(path) = record
+        .identity_file
+        .as_deref()
+        .and_then(expand_identity_file)
+    else {
+        return Vec::new();
+    };
+    [
+        "-i".to_owned(),
+        path.to_string_lossy().into_owned(),
+        "-o".to_owned(),
+        "IdentitiesOnly=yes".to_owned(),
+    ]
+    .to_vec()
+}
+
+/// `ssh` 提示里的密钥路径；Windows 上 Git 附带的 `ssh` 把 `C:/` 写作 `/c/`。
+fn prompt_key_path(key: &str) -> std::path::PathBuf {
+    let bytes = key.as_bytes();
+    if cfg!(windows)
+        && bytes.len() > 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b'/'
+    {
+        return std::path::PathBuf::from(format!("{}:/{}", char::from(bytes[1]), &key[3..]));
+    }
+    std::path::PathBuf::from(key)
+}
+
+/// 提示里的密钥路径是否就是连接指定的私钥文件（展开、规范化后比较）。
+fn same_identity(key: &str, expected: &str) -> bool {
+    let Some(expected) = expand_identity_file(expected) else {
+        return false;
+    };
+    let prompt = prompt_key_path(key.trim());
+    let norm = |path: &std::path::Path| {
+        winc_config::files::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    let (a, b) = (norm(&prompt), norm(&expected));
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b
+    }
 }
 
 /// 返回用户的 `~/.ssh/config` 路径。
@@ -314,13 +426,14 @@ impl App {
             id.filter(|id| self.connections.group(id).is_some())
                 .map(str::to_owned)
         };
-        let (name_text, address, group_id) = match &record {
+        let (name_text, address, identity_text, group_id) = match &record {
             Some(record) => (
                 record.name.clone(),
                 address_of(record),
+                record.identity_file.clone().unwrap_or_default(),
                 known(record.group.as_deref()),
             ),
-            None => (String::new(), String::new(), known(group)),
+            None => (String::new(), String::new(), String::new(), known(group)),
         };
         let group_text = group_id
             .as_deref()
@@ -333,7 +446,8 @@ impl App {
             // 地址是明文输入；`show_form_dialog` 的第二个输入框默认按口令遮住。
             dialog.second = TextField::default();
             dialog.second.set_text(&address);
-            dialog.third.set_text(&group_text);
+            dialog.third.set_text(&identity_text);
+            dialog.fourth.set_text(&group_text);
             dialog.base = group_id;
         }
         self.request_redraw();
@@ -411,13 +525,13 @@ impl App {
         out
     }
 
-    /// 对话框里的某个部件是不是分组选择器（连接表单是第三个输入框，分组表单是第二个）。
+    /// 对话框里的某个部件是不是分组选择器（连接表单是第四个输入框，分组表单是第二个）。
     pub(crate) fn connection_picker_part(&self, part: DialogPart) -> bool {
         let Some(dialog) = self.overlays.form_dialog.as_ref() else {
             return false;
         };
         match dialog.kind {
-            FormKind::Connection { .. } => part == DialogPart::Third,
+            FormKind::Connection { .. } => part == DialogPart::Fourth,
             FormKind::ConnectionGroup { .. } => part == DialogPart::Second,
             _ => false,
         }
@@ -438,7 +552,7 @@ impl App {
         };
         let layout = self.dialog_layout();
         let (editing, current, rect) = match (&dialog.kind, parent) {
-            (FormKind::Connection { .. }, false) => (None, dialog.base.clone(), layout.third),
+            (FormKind::Connection { .. }, false) => (None, dialog.base.clone(), layout.fourth),
             (FormKind::ConnectionGroup { editing }, true) => {
                 (editing.clone(), dialog.base.clone(), layout.second)
             }
@@ -466,7 +580,7 @@ impl App {
         };
         dialog.base = id.map(str::to_owned);
         match &dialog.kind {
-            FormKind::Connection { .. } => dialog.third.set_text(&text),
+            FormKind::Connection { .. } => dialog.fourth.set_text(&text),
             FormKind::ConnectionGroup { .. } => dialog.second.set_text(&text),
             _ => {}
         }
@@ -509,7 +623,7 @@ impl App {
 
     /// 「新建/编辑连接」表单的主按钮。
     pub(in crate::app) fn submit_connection(&mut self) {
-        let (editing, name_text, address, group_id) = {
+        let (editing, name_text, address, identity_text, group_id) = {
             let Some(dialog) = self.overlays.form_dialog.as_ref() else {
                 return;
             };
@@ -520,6 +634,7 @@ impl App {
                 editing.clone(),
                 dialog.name.text().trim().to_owned(),
                 dialog.second.text().trim().to_owned(),
+                dialog.third.text().trim().to_owned(),
                 dialog.base.clone(),
             )
         };
@@ -531,6 +646,11 @@ impl App {
             self.flash(t!("connections-address-invalid"));
             return;
         };
+        if let Some(problem) = identity_file_problem(&identity_text) {
+            self.flash(problem);
+            return;
+        }
+        let identity_file = (!identity_text.is_empty()).then_some(identity_text);
         let group = group_id.filter(|id| self.connections.group(id).is_some());
         let existing = editing
             .as_deref()
@@ -539,6 +659,9 @@ impl App {
         if editing.is_some() && existing.is_none() {
             return;
         }
+        let old_identity = existing
+            .as_ref()
+            .and_then(|record| record.identity_file.clone());
         let record = match existing {
             Some(mut record) => {
                 record.name = name_text;
@@ -546,6 +669,7 @@ impl App {
                 record.user = user;
                 record.port = port;
                 record.group = group;
+                record.identity_file = identity_file.clone();
                 record
             }
             None => ConnectionRecord {
@@ -555,6 +679,7 @@ impl App {
                 user,
                 port,
                 alias: None,
+                identity_file: identity_file.clone(),
                 group,
             },
         };
@@ -571,6 +696,9 @@ impl App {
         if let Err(problem) = self.save_connections() {
             self.flash(problem);
             return;
+        }
+        if old_identity.is_some() && old_identity != identity_file {
+            forget_ssh_passphrase(id.clone());
         }
         self.close_form_dialog();
         self.flash(t!("connections-saved"));
@@ -693,6 +821,7 @@ impl App {
                 user: candidate.user,
                 port: candidate.port,
                 alias: Some(candidate.alias),
+                identity_file: None,
                 group: None,
             });
             added += 1;
@@ -862,12 +991,20 @@ impl App {
             return;
         };
         crate::credentials::forget_ssh(&record.id);
+        forget_ssh_passphrase(record.id.clone());
         if self
             .terminal_password
             .as_ref()
             .is_some_and(|pending| pending.connection == record.id)
         {
             self.terminal_password = None;
+        }
+        if self
+            .terminal_passphrase
+            .as_ref()
+            .is_some_and(|pending| pending.connection == record.id)
+        {
+            self.terminal_passphrase = None;
         }
         if let Err(problem) = self.save_connections() {
             self.connection_ui.message = Some(problem);
@@ -950,6 +1087,34 @@ impl App {
             asker,
             mut question,
         } = item;
+        let mut identity_matched = false;
+        if let Prompt::Passphrase { key } = &question.prompt {
+            // 再次询问口令：之前勾选「记住密码」的答复被拒绝了，不再保存。
+            if self
+                .terminal_passphrase
+                .as_ref()
+                .is_some_and(|pending| pending.asker == asker)
+            {
+                self.terminal_passphrase = None;
+            }
+            if let Some(connection) = self.terminal_askers.get(&asker).cloned()
+                && let Some(expected) = self
+                    .connections
+                    .connection(&connection)
+                    .and_then(|record| record.identity_file.clone())
+                && same_identity(key, &expected)
+            {
+                identity_matched = true;
+                if self.terminal_passphrase_filled.contains(&asker) {
+                    // 已保存的口令只自动填一次：再次询问说明它不对，删掉以后交给用户。
+                    crate::credentials::forget_ssh_passphrase(&connection);
+                } else if let Some(saved) = crate::credentials::find_ssh_passphrase(&connection) {
+                    self.terminal_passphrase_filled.insert(asker);
+                    let _ = question.reply.send(saved);
+                    return;
+                }
+            }
+        }
         if let Prompt::SshPassword { account, host } = &question.prompt {
             let login = format!("{account}@{host}");
             // 再次询问登录密码：之前勾选「记住密码」的答复被服务器拒绝了，不再保存。
@@ -973,8 +1138,12 @@ impl App {
                 }
             }
         }
-        if matches!(question.prompt, Prompt::SshPassword { .. }) && crate::credentials::available()
-        {
+        let remembers = match question.prompt {
+            Prompt::SshPassword { .. } => true,
+            Prompt::Passphrase { .. } => identity_matched,
+            _ => false,
+        };
+        if remembers && crate::credentials::available() {
             question.remember = Some(Arc::new(AtomicBool::new(false)));
         }
         self.open_question(Asker::Terminal(asker), question);
@@ -1015,12 +1184,52 @@ impl App {
         });
     }
 
+    /// 用户在连接私钥的口令询问中答复了：勾选了「记住密码」时先记下，稍后确认口令正确再保存。
+    pub(in crate::app) fn keep_terminal_passphrase(
+        &mut self,
+        asker: u64,
+        passphrase: &str,
+        chosen: bool,
+    ) {
+        let Some(connection) = self.terminal_askers.get(&asker).cloned() else {
+            return;
+        };
+        if !chosen {
+            if self
+                .terminal_passphrase
+                .as_ref()
+                .is_some_and(|pending| pending.asker == asker)
+            {
+                self.terminal_passphrase = None;
+            }
+            return;
+        }
+        let ticket = self.terminal_password_ticket;
+        self.terminal_password_ticket += 1;
+        self.terminal_passphrase = Some(TerminalPassphrase {
+            ticket,
+            asker,
+            connection,
+            passphrase: passphrase.to_owned(),
+        });
+        self.spawn_blocking_then(UserEvent::TerminalPasswordSettled(ticket), || {
+            std::thread::sleep(TERMINAL_PASSWORD_WAIT);
+        });
+    }
+
     /// 等待时限到了：没有被之后的再次询问取消的终端密码，现在确认登录成功并保存。
     pub(in crate::app) fn settle_terminal_password(&mut self, ticket: u64) {
         let Some(pending) = self
             .terminal_password
             .take_if(|pending| pending.ticket == ticket)
         else {
+            if let Some(pending) = self
+                .terminal_passphrase
+                .take_if(|pending| pending.ticket == ticket)
+            {
+                self.terminal_passphrase_filled.remove(&pending.asker);
+                save_terminal_passphrase(pending.connection, pending.passphrase);
+            }
             return;
         };
         self.terminal_filled.remove(&pending.asker);
@@ -1056,6 +1265,7 @@ pub(crate) fn connection_ssh_args(record: &ConnectionRecord) -> Vec<String> {
     if let Some(port) = record.port {
         args.extend(["-p".to_owned(), port.to_string()]);
     }
+    args.extend(identity_file_args(record));
     args.extend([destination, "--".to_owned(), "exec $SHELL -l".to_owned()]);
     args
 }
@@ -1141,6 +1351,24 @@ fn save_terminal_password(connection: String, login: String, password: String) {
         });
 }
 
+/// 在后台线程把连接私钥口令按连接 ID 保存到系统凭据管理器。
+fn save_terminal_passphrase(connection: String, passphrase: String) {
+    let _ = std::thread::Builder::new()
+        .name("winc-credentials".into())
+        .spawn(move || {
+            crate::credentials::save_ssh_passphrase(&connection, &passphrase);
+        });
+}
+
+/// 在后台线程删除连接保存的私钥口令。
+pub(crate) fn forget_ssh_passphrase(connection: String) {
+    let _ = std::thread::Builder::new()
+        .name("winc-credentials".into())
+        .spawn(move || {
+            crate::credentials::forget_ssh_passphrase(&connection);
+        });
+}
+
 /// 路径、环境变量按原样的字节传给终端辅助进程。
 #[cfg(unix)]
 fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
@@ -1165,6 +1393,7 @@ mod tests {
             user: user.to_owned(),
             port,
             alias: alias.map(str::to_owned),
+            identity_file: None,
             group: None,
         }
     }
@@ -1263,5 +1492,58 @@ Host web other
                 .map(Target::as_str),
             Some("deploy@10.0.0.99:2200")
         );
+    }
+
+    #[test]
+    fn identity_file_validation_accepts_absolute_and_home_paths() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("winc-identity-validation.txt");
+        std::fs::write(&path, "not a real key").unwrap();
+        let text = path.to_string_lossy().into_owned();
+        assert_eq!(identity_file_problem(""), None);
+        assert!(identity_file_problem("id_ed25519").is_some());
+        assert!(identity_file_problem(&format!("{text}-missing")).is_some());
+        assert!(identity_file_problem(&dir.to_string_lossy()).is_some());
+        assert_eq!(identity_file_problem(&text), None);
+        assert!(identity_file_problem("~/definitely-missing-winc-key").is_some());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn identity_file_adds_identity_flag_and_identities_only() {
+        let mut c = record(None, "10.0.0.5", "deploy", None);
+        c.identity_file = Some("~/keys/id_ed25519".to_owned());
+        let expected = expand_identity_file("~/keys/id_ed25519").unwrap();
+        let args = connection_ssh_args(&c);
+        let pos = args.iter().position(|a| a == "-i").expect("identity flag");
+        assert_eq!(std::path::Path::new(&args[pos + 1]), expected.as_path());
+        assert_eq!(args.get(pos + 2).map(String::as_str), Some("-o"));
+        assert_eq!(
+            args.get(pos + 3).map(String::as_str),
+            Some("IdentitiesOnly=yes")
+        );
+        assert_eq!(
+            args.get(pos + 4).map(String::as_str),
+            Some("deploy@10.0.0.5")
+        );
+        let plain = record(None, "10.0.0.5", "deploy", None);
+        assert!(!connection_ssh_args(&plain).iter().any(|a| a == "-i"));
+        assert!(
+            !connection_ssh_args(&plain)
+                .iter()
+                .any(|a| a == "IdentitiesOnly=yes")
+        );
+    }
+
+    #[test]
+    fn passphrase_prompt_matches_its_identity_file() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("winc-identity-match.txt");
+        std::fs::write(&path, "x").unwrap();
+        let text = path.to_string_lossy().into_owned();
+        assert!(same_identity(&text, &text));
+        let other = dir.join("winc-identity-other.txt");
+        assert!(!same_identity(&other.to_string_lossy(), &text));
+        let _ = std::fs::remove_file(&path);
     }
 }

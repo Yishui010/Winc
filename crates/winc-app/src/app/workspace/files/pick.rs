@@ -124,7 +124,23 @@ impl App {
                 (name, dir)
             }
             Pick::FolderOf(dir) => (String::new(), Some(dir.clone())),
-            Pick::KeyFile => (String::new(), crate::app::remote::key_dir()),
+            Pick::KeyFile => {
+                let dir = self
+                    .overlays
+                    .form_dialog
+                    .as_ref()
+                    .filter(|dialog| {
+                        matches!(
+                            dialog.kind,
+                            crate::app::git::form::FormKind::Connection { .. }
+                        )
+                    })
+                    .map(|dialog| dialog.third.text().trim().to_owned())
+                    .filter(|text| !text.is_empty())
+                    .and_then(|text| crate::app::connections::expand_identity_file(&text))
+                    .and_then(|path| path.parent().map(Path::to_path_buf));
+                (String::new(), dir.or_else(crate::app::remote::key_dir))
+            }
             Pick::SaveProject => self.project_save_place(),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
             Pick::PluginInputFile { dir, .. } | Pick::PluginInputFolder { dir, .. } => {

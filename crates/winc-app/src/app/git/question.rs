@@ -211,6 +211,10 @@ impl QuestionView {
                     t!("connections-address-placeholder"),
                 ),
                 input(
+                    t!("connections-identity-label"),
+                    t!("connections-identity-placeholder"),
+                ),
+                input(
                     t!("connections-group-label"),
                     t!("connections-group-placeholder"),
                 ),
@@ -623,6 +627,11 @@ impl App {
             }
             _ => None,
         };
+        // 连接私钥的口令：同样是勾选「记住密码」时先记下，确认口令正确后再按连接保存。
+        let terminal_passphrase = match (prompt, &self.git.branch.asking) {
+            (Prompt::Passphrase { .. }, Some((Asker::Terminal(id), _))) => Some(*id),
+            _ => None,
+        };
         let chosen = self.git.branch.remember.is_some() && dialog.checkout;
         if let Some(flag) = self.git.branch.remember.take() {
             flag.store(dialog.checkout, std::sync::atomic::Ordering::Relaxed);
@@ -632,6 +641,9 @@ impl App {
         }
         if let Some((asker, login)) = terminal_login {
             self.keep_terminal_password(asker, login, &answer, chosen);
+        }
+        if let Some(asker) = terminal_passphrase {
+            self.keep_terminal_passphrase(asker, &answer, chosen);
         }
         let asker = self.git.branch.asking.take().map(|(asker, reply)| {
             let _ = reply.send(answer);

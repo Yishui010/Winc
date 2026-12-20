@@ -66,6 +66,7 @@ impl App {
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
                 crate::layout::DialogPart::Second => &mut d.second,
                 crate::layout::DialogPart::Third => &mut d.third,
+                crate::layout::DialogPart::Fourth => &mut d.fourth,
                 _ => &mut d.name,
             }),
             Focus::PluginInput => self.overlays.plugin_input.as_mut().and_then(|d| {

@@ -160,6 +160,8 @@ pub(crate) struct FormDialog {
     pub second: TextField,
     /// 连接对话框的第三个输入框：密钥文件；其他表单不显示。
     pub third: TextField,
+    /// 连接对话框的第四个输入框：所在分组；其他表单不显示。
+    pub fourth: TextField,
     /// 新分支从哪个分支开始；`None` 是当前分支（游离时是当前提交）。
     pub base: Option<String>,
     /// 用「位置」右端的目录按钮选的目录，工作树建在它下面；`None` 是默认位置（见
@@ -379,6 +381,7 @@ impl App {
             name,
             second: TextField::masked(),
             third: TextField::default(),
+            fourth: TextField::default(),
             base: None,
             folder: None,
             copy: true,
@@ -466,13 +469,26 @@ impl App {
             Some(FormKind::Rebase(form)) => {
                 DialogLayout::rebase(window, form.rows.len(), form.pushed > 0)
             }
-            Some(kind) if let Some(view) = kind.view() => DialogLayout::question(
-                window,
-                view.message_lines,
-                view.values.len(),
-                view.inputs.len(),
-                self.question_remembers(),
-            ),
+            Some(kind) if let Some(view) = kind.view() => {
+                let mut layout = DialogLayout::question(
+                    window,
+                    view.message_lines,
+                    view.values.len(),
+                    view.inputs.len(),
+                    self.question_remembers(),
+                );
+                if matches!(kind, FormKind::Connection { .. }) {
+                    let rect = layout.third;
+                    let width = 46.0;
+                    layout.choose = Some(cpui_render::Rect::new(
+                        rect.right() - 2.0 - width,
+                        rect.y + 2.0,
+                        width,
+                        rect.h - 4.0,
+                    ));
+                }
+                layout
+            }
             Some(FormKind::Branch { .. }) => {
                 let options: &[DialogPart] =
                     if dialog.and_then(|d| self.branch_remote_base(d)).is_some() {
@@ -579,16 +595,20 @@ impl App {
                 base_enabled: false,
                 dir: None,
             },
-            FormKind::Connection { .. } => FormPlan {
-                problem: None,
-                problem_in: None,
-                confirm: t!("connections-save"),
-                enabled: !dialog.name.text().trim().is_empty()
-                    && !dialog.second.text().trim().is_empty(),
-                base: String::new(),
-                base_enabled: false,
-                dir: None,
-            },
+            FormKind::Connection { .. } => {
+                let problem = crate::app::connections::identity_file_problem(dialog.third.text());
+                FormPlan {
+                    problem: problem.clone(),
+                    problem_in: Some(DialogPart::Third),
+                    confirm: t!("connections-save"),
+                    enabled: problem.is_none()
+                        && !dialog.name.text().trim().is_empty()
+                        && !dialog.second.text().trim().is_empty(),
+                    base: String::new(),
+                    base_enabled: false,
+                    dir: None,
+                }
+            }
             FormKind::ConnectionGroup { .. } => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -1169,7 +1189,12 @@ impl App {
             return;
         }
         match self.dialog_part_at(x, y) {
-            Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
+            Some(
+                part @ (DialogPart::Branch
+                | DialogPart::Second
+                | DialogPart::Third
+                | DialogPart::Fourth),
+            ) => {
                 self.set_focus(Focus::Dialog);
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.focus = part;
@@ -1200,7 +1225,7 @@ impl App {
         match part {
             DialogPart::Close | DialogPart::Cancel => self.close_form_dialog(),
             DialogPart::Confirm => self.submit_form_dialog(),
-            DialogPart::Branch | DialogPart::Second | DialogPart::Third => {
+            DialogPart::Branch | DialogPart::Second | DialogPart::Third | DialogPart::Fourth => {
                 if self.connection_picker_part(part) {
                     let parent = self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
                         matches!(dialog.kind, FormKind::ConnectionGroup { .. })
@@ -1237,7 +1262,11 @@ impl App {
                     }
                 }
             }
-            DialogPart::Change if connecting => self.pick(crate::app::Pick::KeyFile),
+            DialogPart::Change
+                if connecting || matches!(shown, Some(FormKind::Connection { .. })) =>
+            {
+                self.pick(crate::app::Pick::KeyFile)
+            }
             DialogPart::Change => self.pick(crate::app::Pick::WorktreeFolder),
             DialogPart::RebaseList => self.submit_form_dialog(),
             part @ (DialogPart::RebaseRow(_)

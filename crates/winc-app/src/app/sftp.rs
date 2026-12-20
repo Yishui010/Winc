@@ -233,6 +233,7 @@ fn sftp_ssh_args(record: &ConnectionRecord) -> Vec<String> {
     if let Some(port) = record.port {
         args.extend(["-p".to_owned(), port.to_string()]);
     }
+    args.extend(super::connections::identity_file_args(record));
     args.extend([destination, "sftp".to_owned()]);
     args
 }

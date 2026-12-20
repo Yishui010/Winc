@@ -74,6 +74,8 @@ const GIT: &str = "Winc Git";
 const KEY: &str = "Winc SSH Key";
 /// 远程连接的 SSH 登录密码所属的服务名，与 [`GIT`] 分开：关闭其中一类时只清除这一类。
 const SSH: &str = "Winc SSH";
+/// 连接指定私钥文件的口令所属的服务名，与登录密码分开保存。
+const SSH_PASSPHRASE: &str = "Winc SSH passphrase";
 /// 插件机密设置所属的服务名，与其他服务名分开。
 const PLUGIN: &str = "Winc Plugin";
 /// 社区插件列表访问 GitHub 接口所用令牌的服务名，与插件机密设置分开，插件读不到。
@@ -239,6 +241,21 @@ pub(crate) fn save_ssh(target: &str, login: &str, password: &str) -> bool {
 /// 删除连接目标 `target` 的 SSH 登录密码。应在后台线程调用（见 [`find_ssh`]）。
 pub(crate) fn forget_ssh(target: &str) {
     imp::delete(SSH, target);
+}
+
+/// 返回为连接 `connection` 保存的私钥口令。应在后台线程调用。
+pub(crate) fn find_ssh_passphrase(connection: &str) -> Option<String> {
+    imp::get(SSH_PASSPHRASE, connection)
+}
+
+/// 保存连接 `connection` 的私钥口令，返回是否成功。应在后台线程调用（见 [`find_ssh_passphrase`]）。
+pub(crate) fn save_ssh_passphrase(connection: &str, passphrase: &str) -> bool {
+    imp::set(SSH_PASSPHRASE, connection, passphrase)
+}
+
+/// 删除连接 `connection` 的私钥口令。应在后台线程调用（见 [`find_ssh_passphrase`]）。
+pub(crate) fn forget_ssh_passphrase(connection: &str) {
+    imp::delete(SSH_PASSPHRASE, connection);
 }
 
 /// 删除全部已保存的 SSH 登录密码，返回删除的条数。应在后台线程调用（见 [`find_ssh`]）。

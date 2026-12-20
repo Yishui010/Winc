@@ -264,6 +264,8 @@ impl App {
             terminal_declined: Default::default(),
             terminal_asker_next: 0,
             terminal_password: None,
+            terminal_passphrase: None,
+            terminal_passphrase_filled: Default::default(),
             terminal_password_ticket: 0,
             trash: crate::system::move_to_trash,
             closing: Default::default(),

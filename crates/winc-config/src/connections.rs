@@ -36,6 +36,8 @@ pub struct ConnectionRecord {
     pub port: Option<u16>,
     /// 从 `~/.ssh/config` 导入时的原 `Host` 名；连接时用作 `ssh` 的主机参数，以继续匹配原条目。
     pub alias: Option<String>,
+    /// 连接使用的本地私钥文件；留空由系统 OpenSSH 按默认规则选择。
+    pub identity_file: Option<String>,
     /// 所在分组。
     pub group: Option<String>,
 }
@@ -131,6 +133,7 @@ impl Connections {
             };
             let port = port_field(fields);
             let alias = text_field(fields, "alias");
+            let identity_file = text_field(fields, "identityFile");
             let group = text_field(fields, "group");
             connections.push(ConnectionRecord {
                 id,
@@ -139,6 +142,7 @@ impl Connections {
                 user,
                 port,
                 alias,
+                identity_file,
                 group,
             });
         }
@@ -180,6 +184,7 @@ impl Connections {
                             .map_or(Json::Null, |port| Json::Number(f64::from(port))),
                     ),
                     ("alias", nullable(&record.alias)),
+                    ("identityFile", nullable(&record.identity_file)),
                     ("group", nullable(&record.group)),
                 ])
             })
@@ -376,6 +381,7 @@ mod tests {
                 user: "ops01".to_owned(),
                 port: Some(22),
                 alias: Some("stage0".to_owned()),
+                identity_file: Some(r"C:\Users\you\.ssh\id_ed25519".to_owned()),
                 group: Some("g2".to_owned()),
             }],
         }
@@ -385,6 +391,11 @@ mod tests {
     fn round_trips_through_json() {
         let original = sample();
         assert_eq!(Connections::parse(&original.to_json()), original);
+        assert!(
+            original
+                .to_json()
+                .contains(r#""identityFile": "C:\\Users\\you\\.ssh\\id_ed25519""#)
+        );
     }
 
     #[test]

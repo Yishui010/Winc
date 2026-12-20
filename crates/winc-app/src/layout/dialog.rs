@@ -48,6 +48,8 @@ pub enum DialogPart {
     Second,
     /// 连接对话框的第三个输入框：密钥文件。
     Third,
+    /// 连接对话框的第四个输入框：所在分组。
+    Fourth,
     /// 交互式变基的列表（键盘焦点）。
     RebaseList,
     /// 交互式变基列表的第几行。
@@ -89,6 +91,8 @@ pub struct DialogLayout {
     pub second: Rect,
     /// 连接对话框的第三个输入框；其他对话框为空矩形。
     pub third: Rect,
+    /// 连接对话框的第四个输入框；其他对话框为空矩形。
+    pub fourth: Rect,
     /// 连接对话框第三个输入框右端选文件的按钮。
     pub choose: Option<Rect>,
     /// 提交失败时的错误说明和「详情」链接。
@@ -223,6 +227,7 @@ impl DialogLayout {
             values: Vec::new(),
             second: Rect::default(),
             third: Rect::default(),
+            fourth: Rect::default(),
             choose: None,
             error: None,
             header: at(header),
@@ -315,6 +320,7 @@ impl DialogLayout {
             values: rows.iter().map(|&r| at(r)).collect(),
             second: field(1),
             third: field(2),
+            fourth: field(3),
             header: at(header),
             close: at(close),
             labels: labels.into_iter().map(at).collect(),
@@ -574,6 +580,7 @@ impl DialogLayout {
             (self.branch, DialogPart::Branch),
             (self.second, DialogPart::Second),
             (self.third, DialogPart::Third),
+            (self.fourth, DialogPart::Fourth),
             (self.base, DialogPart::Base),
         ];
         // 选择按钮叠在输入框里面，先匹配这一项。

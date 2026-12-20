@@ -356,6 +356,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let running = dialog.running.is_some();
     let remember = dialog.checkout;
+    let connection = matches!(dialog.kind, FormKind::Connection { .. });
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
 
@@ -403,6 +404,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         (layout.branch, DialogPart::Branch),
         (layout.second, DialogPart::Second),
         (layout.third, DialogPart::Third),
+        (layout.fourth, DialogPart::Fourth),
     ];
     for (input, (rect, part)) in view.inputs.iter().zip(fields) {
         if app.connection_picker_part(part) {
@@ -414,14 +416,26 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     for &(_, row) in &layout.options {
         draw_check_option(app, frame, row, view.remember, remember);
     }
-    // 密钥文件右端选文件的按钮，样子同「位置」右端的目录按钮。
+    // 连接表单私钥文件右端选文件的按钮；其他表单沿用「位置」右端的目录图标。
     if let Some(choose) = layout.choose {
         if hover == Some(DialogPart::Change) {
             frame.rounded(choose, RADIUS_ROW - 2.0, p.hover);
         }
-        let (cx, cy) = center(choose);
-        let at = ((cx - 7.5).round(), (cy - 6.0).round());
-        icons::folder(frame, at, false, p.text_dim, card);
+        if connection {
+            let label = t!("connections-identity-browse");
+            let size = app.fonts.ui_small;
+            let w = frame.measure(Font::ui(size), label);
+            let x = choose.x + (choose.w - w) / 2.0;
+            let color = match hover {
+                Some(DialogPart::Change) => p.text,
+                _ => p.text_muted,
+            };
+            ui_text_small(frame, app, x, choose, label, color, choose);
+        } else {
+            let (cx, cy) = center(choose);
+            let at = ((cx - 7.5).round(), (cy - 6.0).round());
+            icons::folder(frame, at, false, p.text_dim, card);
+        }
     }
     draw_action(
         app,
@@ -1079,6 +1093,7 @@ fn draw_group_picker(app: &mut App, frame: &mut Frame<'_>, rect: Rect, part: Dia
     let Some((focused, text)) = app.overlays.form_dialog.as_ref().map(|dialog| {
         let focused = app.focus == crate::app::Focus::Dialog && dialog.focus == part;
         let text = match part {
+            DialogPart::Fourth => dialog.fourth.text().to_owned(),
             DialogPart::Third => dialog.third.text().to_owned(),
             _ => dialog.second.text().to_owned(),
         };
@@ -1091,7 +1106,7 @@ fn draw_group_picker(app: &mut App, frame: &mut Frame<'_>, rect: Rect, part: Dia
     let area = Rect::new(area.x, area.y, (area.w - 18.0).max(0.0), area.h);
     if text.trim().is_empty() {
         let placeholder = t!("connections-group-top-level");
-        ui_text_small(frame, app, area.x, rect, &placeholder, p.text_dim, rect);
+        ui_text_small(frame, app, area.x, rect, placeholder, p.text_dim, rect);
     } else {
         let text = ellipsize(frame, &text, app.fonts.ui, area.w);
         ui_text(frame, app, area.x, rect, &text, p.text, rect);
@@ -1155,6 +1170,7 @@ fn draw_field(
     let field = match part {
         DialogPart::Second => &mut dialog.second,
         DialogPart::Third => &mut dialog.third,
+        DialogPart::Fourth => &mut dialog.fourth,
         _ => &mut dialog.name,
     };
     let caret = draw_bar_field(app, frame, area, field, placeholder, focused);

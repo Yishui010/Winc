@@ -903,8 +903,8 @@ impl App {
     pub(in crate::app) fn key_file_picked(&mut self, path: &Path) {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
         let text = key_text(path, home.as_deref().map(Path::new));
-        let dialog =
-            (self.overlays.form_dialog.as_mut()).filter(|d| matches!(d.kind, FormKind::Connect));
+        let dialog = (self.overlays.form_dialog.as_mut())
+            .filter(|d| matches!(d.kind, FormKind::Connect | FormKind::Connection { .. }));
         if let Some(dialog) = dialog {
             dialog.third.set_text("");
             dialog.third.insert(&text);
