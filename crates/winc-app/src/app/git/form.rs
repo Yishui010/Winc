@@ -416,6 +416,8 @@ impl App {
         }
         self.update_cursor_icon();
         self.request_redraw();
+        // 「新建连接」里点「新建分组…」弹出的对话框关掉后，回到原来的连接表单。
+        self.restore_connection_return_dialog();
     }
 
     /// 绘制主按钮之前调用：按字定宽的按钮这一帧应有的宽度是 `target`（逻辑像素）。宽度变了
@@ -1136,7 +1138,14 @@ impl App {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.focus = part;
                 }
-                self.click_field(x, y);
+                if self.connection_picker_part(part) {
+                    let parent = self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
+                        matches!(dialog.kind, FormKind::ConnectionGroup { .. })
+                    });
+                    self.open_connection_group_menu(parent);
+                } else {
+                    self.click_field(x, y);
+                }
             }
             Some(part) => self.press_form_part(part),
             None => {}
@@ -1156,7 +1165,14 @@ impl App {
             DialogPart::Close | DialogPart::Cancel => self.close_form_dialog(),
             DialogPart::Confirm => self.submit_form_dialog(),
             DialogPart::Branch | DialogPart::Second | DialogPart::Third => {
-                self.submit_form_dialog();
+                if self.connection_picker_part(part) {
+                    let parent = self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
+                        matches!(dialog.kind, FormKind::ConnectionGroup { .. })
+                    });
+                    self.open_connection_group_menu(parent);
+                } else {
+                    self.submit_form_dialog();
+                }
             }
             DialogPart::Base => {
                 use crate::app::input::context_menu::{MenuTarget, menu_below};

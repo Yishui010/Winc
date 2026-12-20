@@ -775,6 +775,12 @@ impl App {
             }
             // 目录菜单的文件直接打开（`PopupRow::Entry`），片段与插件按钮菜单的命令在开头处理。
             MenuTarget::Folder | MenuTarget::Snippet(_) | MenuTarget::PluginOverflow => {}
+            target @ (MenuTarget::Connection(_)
+            | MenuTarget::ConnectionGroup(_)
+            | MenuTarget::ConnectionGroupPicker
+            | MenuTarget::ConnectionGroupParentPicker) => {
+                self.run_connection_menu_command(&target, command);
+            }
         }
 
         self.request_redraw();

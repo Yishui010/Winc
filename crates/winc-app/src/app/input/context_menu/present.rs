@@ -136,6 +136,11 @@ impl App {
             let path = row.map(|i| segment.unwrap_or_else(|| ws.rows()[i].path.clone()));
             self.set_focus(Focus::Tree);
             MenuTarget::Tree(path)
+        } else if self.panels.sidebar.visible
+            && self.panels.sidebar.view == SidebarView::Connections
+            && let Some(target) = self.connection_context_target(x, y)
+        {
+            target
         } else if let Some((path, m)) = self.search_context_target(x, y) {
             MenuTarget::SearchResult(path, m)
         } else if let Some(index) = self.search_dock_context_target(x, y) {
@@ -1153,6 +1158,12 @@ impl App {
             ),
             MenuTarget::TagOps(index) => {
                 crate::app::git::branch::tag_ops(*index, self.git.branch.running.is_some())
+            }
+            MenuTarget::Connection(_) | MenuTarget::ConnectionGroup(_) => {
+                self.connection_menu_entries(&target)
+            }
+            MenuTarget::ConnectionGroupPicker | MenuTarget::ConnectionGroupParentPicker => {
+                self.connection_menu_entries(&target)
             }
         };
 

@@ -386,6 +386,9 @@ impl App {
             MenuCommand::ToolCustom => configured.is_some_and(|c| {
                 c != winc_config::NO_TOOL && PRESETS.iter().all(|p| p.command != c)
             }),
+            MenuCommand::ConnectionGroupPick(i) => {
+                return Some(self.connection_ui.picker_selected == Some(i));
+            }
             _ => return None,
         })
     }

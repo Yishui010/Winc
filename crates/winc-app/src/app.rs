@@ -298,6 +298,10 @@ pub enum UserEvent {
     Delete(Vec<PathBuf>, bool),
     /// 已确认移到回收站的用户主题文件。等待确认时主题列表可能已经重新排序。
     DeleteTheme(PathBuf),
+    /// 删除确认框中确认删除一条保存的连接，参数是连接标识。
+    ConnectionDelete(String),
+    /// 删除确认框中确认删除一个分组，参数是分组标识。
+    ConnectionGroupDelete(String),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
     SaveChoice(SaveChoice),
     /// 状态栏路径的目录菜单中选中了一个文件。

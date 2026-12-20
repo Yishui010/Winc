@@ -196,7 +196,11 @@ impl QuestionView {
             .to_owned(),
             message: None,
             message_lines: 0,
-            values: Vec::new(),
+            values: vec![QuestionValue {
+                label: t!("connections-auth-label"),
+                text: t!("connections-auth-value").to_owned(),
+                mono: false,
+            }],
             inputs: vec![
                 input(
                     t!("connections-name-label"),

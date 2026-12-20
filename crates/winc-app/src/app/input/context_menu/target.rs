@@ -227,4 +227,12 @@ pub enum MenuTarget {
     SearchResult(PathBuf, Option<usize>),
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
+    /// 连接列表里的一条连接（连接的稳定 ID）。
+    Connection(String),
+    /// 连接列表里的一个分组（分组 ID）。
+    ConnectionGroup(String),
+    /// 新建/编辑连接对话框的分组选择器。
+    ConnectionGroupPicker,
+    /// 新建/编辑分组对话框的上级分组选择器。
+    ConnectionGroupParentPicker,
 }

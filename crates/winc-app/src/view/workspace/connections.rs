@@ -1,9 +1,9 @@
-//! 侧栏「连接」视图的绘制：工具按钮、分组树和保存的连接。
+//! 侧栏「连接」视图的绘制：标题、工具图标、分组树和保存的连接。
 //!
 //! 每一帧把可点击的矩形记在 [`crate::app::connections::ConnectionUi::hits`] 里，
-//! 点击由 `app::connections` 按这些区域分派。
+//! 点击由 `app::connections` 按这些区域分派；编辑和删除在右键菜单里。
 
-use cpui_render::{Frame, Rect};
+use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
 use super::*;
@@ -12,14 +12,14 @@ use crate::icons::Direction;
 use crate::theme::{Palette, TREE_ROW};
 use winc_config::connections::{ConnectionGroup, ConnectionRecord};
 
-/// 工具按钮的高度。
-const TOOL_H: f32 = 26.0;
+/// 顶部工具按钮的边长。
+const BUTTON: f32 = 22.0;
 /// 面板四周的留白。
 const PAD: f32 = 8.0;
 /// 每进一层分组缩进的距离。
 const INDENT: f32 = 12.0;
 /// 行内图标占的宽度。
-const ICON_W: f32 = 24.0;
+const ICON_W: f32 = 22.0;
 
 /// 绘制「连接」视图。
 pub(in crate::view) fn draw_connections(app: &mut App, frame: &mut Frame<'_>) {
@@ -28,7 +28,7 @@ pub(in crate::view) fn draw_connections(app: &mut App, frame: &mut Frame<'_>) {
     if area.w > 0.0 && area.h > 0.0 {
         let p = &*app.palette;
         draw_tools(app, frame, p, area, &mut hits);
-        let mut y = area.y + PAD + TOOL_H + PAD;
+        let mut y = area.y + PAD + BUTTON + 6.0;
         if app.connections.groups.is_empty() && app.connections.connections.is_empty() {
             let row = Rect::new(area.x + PAD, y, (area.w - 2.0 * PAD).max(0.0), TREE_ROW);
             ui_text(
@@ -56,7 +56,7 @@ pub(in crate::view) fn draw_connections(app: &mut App, frame: &mut Frame<'_>) {
     app.connection_ui.hits = hits;
 }
 
-/// 绘制顶部的工具按钮：新建连接、新建分组、从 SSH 配置导入。
+/// 绘制顶部的标题「连接」和右侧三个图标按钮：新建连接、新建分组、从 SSH 配置导入。
 fn draw_tools(
     app: &App,
     frame: &mut Frame<'_>,
@@ -64,21 +64,45 @@ fn draw_tools(
     area: Rect,
     hits: &mut Vec<(Rect, ConnectionHit)>,
 ) {
-    let mut x = area.x + PAD;
-    for (label, hit) in [
-        (t!("connections-create"), ConnectionHit::New),
-        (t!("connections-create-group"), ConnectionHit::NewGroup),
-        (t!("connections-import-button"), ConnectionHit::Import),
-    ] {
-        let width = fitted_button_w(frame, app.fonts.ui, label) + 16.0;
-        if x + width > area.right() - PAD + 0.5 {
-            break;
+    let row = Rect::new(
+        area.x + PAD,
+        area.y + PAD,
+        (area.w - 2.0 * PAD).max(0.0),
+        BUTTON,
+    );
+    ui_text_small(
+        frame,
+        app,
+        row.x,
+        row,
+        t!("workspace-sidebar-connections"),
+        p.text_muted,
+        area,
+    );
+
+    let (mx, my) = app.mouse();
+    let gap = 2.0;
+    let mut x = (row.right() - (BUTTON * 3.0 + gap * 2.0)).max(row.x);
+    for (index, hit) in [
+        ConnectionHit::New,
+        ConnectionHit::NewGroup,
+        ConnectionHit::Import,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = Rect::new(x, row.y, BUTTON, BUTTON);
+        let hovered = rect.contains(mx, my);
+        draw_button(frame, p, rect, area, hovered, false);
+        let color = if hovered { p.text } else { p.text_muted };
+        let c = center(rect);
+        match index {
+            0 => icons::plus(frame, c, 8.0, color, rect),
+            1 => icons::add_folder(frame, c, color, rect),
+            _ => icons::download(frame, c, color, rect),
         }
-        let rect = Rect::new(x, area.y + PAD, width, TOOL_H);
-        frame.rounded(rect, 6.0, p.group_bg);
-        ui_text(frame, app, x + 8.0, rect, label, p.text, area);
         hits.push((rect, hit));
-        x += width + 6.0;
+        x += BUTTON + gap;
     }
 }
 
@@ -109,7 +133,7 @@ fn draw_list(
     }
 }
 
-/// 画一个分组及其展开时的内容；折叠时只画自己。
+/// 画一个分组及其展开时的内容；折叠时只画自己。右侧显示组内直接包含的连接数。
 #[allow(clippy::too_many_arguments)]
 fn draw_group(
     app: &App,
@@ -123,6 +147,12 @@ fn draw_group(
 ) {
     let id = group.id.clone();
     let collapsed = app.connection_ui.collapsed.contains(&id);
+    let members = app
+        .connections
+        .connections
+        .iter()
+        .filter(|record| record.group.as_deref() == Some(group.id.as_str()))
+        .count();
     let drawn = draw_row(
         app,
         frame,
@@ -133,11 +163,10 @@ fn draw_group(
         depth,
         &group.name,
         None,
+        Some(members),
         true,
         collapsed,
-        ConnectionHit::Toggle(id.clone()),
-        ConnectionHit::EditGroup(id.clone()),
-        ConnectionHit::DeleteGroup(id),
+        ConnectionHit::Toggle(id),
     );
     if !drawn || collapsed {
         return;
@@ -185,11 +214,10 @@ fn draw_connection(
         depth,
         &record.name,
         Some(&detail),
+        None,
         false,
         false,
         ConnectionHit::Open(record.id.clone()),
-        ConnectionHit::EditConnection(record.id.clone()),
-        ConnectionHit::DeleteConnection(record.id.clone()),
     );
 }
 
@@ -205,76 +233,49 @@ fn draw_row(
     depth: usize,
     label: &str,
     detail: Option<&str>,
+    count: Option<usize>,
     group: bool,
     collapsed: bool,
-    main: ConnectionHit,
-    edit: ConnectionHit,
-    delete: ConnectionHit,
+    hit: ConnectionHit,
 ) -> bool {
     let top = *y;
     if top + TREE_ROW > area.bottom() + 0.5 {
         return false;
     }
-    let x = area.x + PAD + INDENT * depth as f32;
-    let row = Rect::new(x, top, (area.right() - PAD - x).max(0.0), TREE_ROW);
-    let edit_label = t!("connections-edit");
-    let delete_label = t!("connections-delete");
-    let edit_w = fitted_button_w(frame, app.fonts.ui_small, edit_label) + 8.0;
-    let delete_w = fitted_button_w(frame, app.fonts.ui_small, delete_label) + 8.0;
-    let delete_rect = Rect::new(row.right() - delete_w, top, delete_w, TREE_ROW);
-    let edit_rect = Rect::new(delete_rect.x - edit_w, top, edit_w, TREE_ROW);
-    let main_rect = Rect::new(row.x, top, (edit_rect.x - row.x).max(0.0), TREE_ROW);
-    let center = (row.x + 10.0, top + TREE_ROW / 2.0);
+    let row = Rect::new(area.x + PAD, top, (area.w - 2.0 * PAD).max(0.0), TREE_ROW);
+    let (mx, my) = app.mouse();
+    draw_button(frame, p, row, area, row.contains(mx, my), false);
+    let x = row.x + INDENT * depth as f32;
+    let icon_center = (x + 11.0, top + TREE_ROW / 2.0);
     if group {
         let direction = match collapsed {
             true => Direction::Right,
             false => Direction::Down,
         };
-        icons::chevron(frame, center, 6.5, direction, p.text_muted, main_rect);
+        icons::chevron(frame, icon_center, 6.5, direction, p.text_muted, row);
     } else {
-        icons::remote(frame, center, p.text_muted, main_rect);
+        icons::remote(frame, icon_center, p.text_muted, row);
     }
-    let end = ui_text(
-        frame,
-        app,
-        row.x + ICON_W,
-        main_rect,
-        label,
-        p.text,
-        main_rect,
-    );
+    let text_x = x + ICON_W;
+    let mut right = row.right() - 6.0;
+    if let Some(count) = count {
+        let text = count.to_string();
+        let width = frame.measure(Font::ui(app.fonts.ui_small), &text);
+        let at = Rect::new(right - width, top, width, TREE_ROW);
+        ui_text_small(frame, app, at.x, at, &text, p.text_dim, row);
+        right = at.x - 6.0;
+    }
+    let max = (right - text_x).max(0.0);
+    let name = truncate_end(frame, label, app.fonts.ui, max);
+    let end = ui_text(frame, app, text_x, row, &name, p.text, row);
     if let Some(detail) = detail {
-        ui_text_small(
-            frame,
-            app,
-            end + 8.0,
-            main_rect,
-            detail,
-            p.text_dim,
-            main_rect,
-        );
+        let max = (right - end - 8.0).max(0.0);
+        if max > 12.0 {
+            let shown = truncate_end(frame, detail, app.fonts.ui_small, max);
+            ui_text_small(frame, app, end + 8.0, row, &shown, p.text_dim, row);
+        }
     }
-    ui_text_small(
-        frame,
-        app,
-        edit_rect.x + 4.0,
-        edit_rect,
-        edit_label,
-        p.text_muted,
-        edit_rect,
-    );
-    ui_text_small(
-        frame,
-        app,
-        delete_rect.x + 4.0,
-        delete_rect,
-        delete_label,
-        p.text_muted,
-        delete_rect,
-    );
-    hits.push((main_rect, main));
-    hits.push((edit_rect, edit));
-    hits.push((delete_rect, delete));
+    hits.push((row, hit));
     *y = top + TREE_ROW;
     true
 }

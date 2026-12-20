@@ -313,6 +313,12 @@ impl App {
                     self.git_label(command)
                 }
             }
+            MenuCommand::ConnectionGroupPick(i) => MenuLabel::plain(
+                self.connection_ui
+                    .picker_labels
+                    .get(i)
+                    .map_or("", String::as_str),
+            ),
             _ => MenuLabel::plain(command.label()),
         }
     }

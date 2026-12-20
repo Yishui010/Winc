@@ -403,7 +403,11 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         (layout.third, DialogPart::Third),
     ];
     for (input, (rect, part)) in view.inputs.iter().zip(fields) {
-        draw_field(app, frame, rect, part, &plan, input.placeholder);
+        if app.connection_picker_part(part) {
+            draw_group_picker(app, frame, rect, part);
+        } else {
+            draw_field(app, frame, rect, part, &plan, input.placeholder);
+        }
     }
     for &(_, row) in &layout.options {
         draw_check_option(app, frame, row, view.remember, remember);
@@ -1067,6 +1071,40 @@ fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 /// 绘制 `part` 对应的输入框：有焦点时与设置中正在编辑的输入框相同，编辑区底色、外圈强调色。
 ///
 /// 名字不可用时外圈是错误色，原因用错误色小字写在框的右端（最多占框的六成，输入的字在它左边）。
+/// 连接与分组表单里的分组字段是只读的选择框：右端一个下拉箭头，点开是分组菜单。
+fn draw_group_picker(app: &mut App, frame: &mut Frame<'_>, rect: Rect, part: DialogPart) {
+    let p = &*app.palette;
+    let Some((focused, text)) = app.overlays.form_dialog.as_ref().map(|dialog| {
+        let focused = app.focus == crate::app::Focus::Dialog && dialog.focus == part;
+        let text = match part {
+            DialogPart::Third => dialog.third.text().to_owned(),
+            _ => dialog.second.text().to_owned(),
+        };
+        (focused, text)
+    }) else {
+        return;
+    };
+    field_box(app, frame, rect, p.editor_bg, focused, false);
+    let area = rect.inset(DIALOG_FIELD_INSET, 0.0);
+    let area = Rect::new(area.x, area.y, (area.w - 18.0).max(0.0), area.h);
+    if text.trim().is_empty() {
+        let placeholder = t!("connections-group-top-level");
+        ui_text_small(frame, app, area.x, rect, &placeholder, p.text_dim, rect);
+    } else {
+        let text = ellipsize(frame, &text, app.fonts.ui, area.w);
+        ui_text(frame, app, area.x, rect, &text, p.text, rect);
+    }
+    let arrow = (rect.right() - 14.0, rect.y + rect.h / 2.0);
+    icons::chevron(
+        frame,
+        arrow,
+        6.5,
+        icons::Direction::Down,
+        p.text_muted,
+        rect,
+    );
+}
+
 fn draw_field(
     app: &mut App,
     frame: &mut Frame<'_>,

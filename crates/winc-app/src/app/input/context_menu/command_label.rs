@@ -468,5 +468,15 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::DetectLanguage => t!("menu-detect-language"),
         // 块菜单的各项：标题随目标类型而定。
         MenuCommand::MarkdownBlock(op) => op.label(),
+        MenuCommand::ConnectionOpen => t!("connections-menu-open"),
+        MenuCommand::ConnectionEdit => t!("connections-menu-edit"),
+        MenuCommand::ConnectionNewInGroup => t!("connections-menu-new-in-group"),
+        MenuCommand::ConnectionNewSubgroup => t!("connections-menu-new-subgroup"),
+        MenuCommand::ConnectionEditGroup => t!("connections-menu-rename-group"),
+        MenuCommand::ConnectionDelete | MenuCommand::ConnectionDeleteGroup => {
+            t!("connections-delete")
+        }
+        MenuCommand::ConnectionGroupNewInPicker => t!("connections-group-new-title"),
+        MenuCommand::ConnectionGroupPick(_) => "",
     }
 }

@@ -10,8 +10,9 @@ use winc_backend::Target;
 use winc_config::connections::{ConnectionGroup, ConnectionRecord, Connections};
 use winc_i18n::t;
 
-use crate::app::git::form::FormKind;
-use crate::app::{App, Focus, TextField};
+use crate::app::git::form::{FormDialog, FormKind};
+use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget, menu_below};
+use crate::app::{App, Focus, TextField, UserEvent};
 use crate::layout::DialogPart;
 use cpui_render::Rect;
 
@@ -28,10 +29,6 @@ pub(crate) enum ConnectionHit {
     Toggle(String),
     /// 打开连接：在主编辑区新建 SSH 终端。
     Open(String),
-    EditConnection(String),
-    DeleteConnection(String),
-    EditGroup(String),
-    DeleteGroup(String),
 }
 
 /// 本窗口「连接」视图的状态。
@@ -43,6 +40,12 @@ pub(crate) struct ConnectionUi {
     pub(crate) collapsed: HashSet<String>,
     /// 上一次操作的结果提示。
     pub(crate) message: Option<String>,
+    /// 分组选择菜单里的条目：第 0 项是顶层（`None`）。
+    pub(crate) picker_ids: Vec<Option<String>>,
+    pub(crate) picker_labels: Vec<String>,
+    pub(crate) picker_selected: Option<usize>,
+    /// 从连接对话框里点了「新建分组」时，原来的连接对话框暂存在这里。
+    pub(crate) return_dialog: Option<Box<FormDialog>>,
 }
 
 /// 从 `~/.ssh/config` 读到的一条可导入主机。
@@ -251,8 +254,8 @@ impl App {
             return false;
         };
         match hit {
-            ConnectionHit::New => self.open_connection_dialog(None),
-            ConnectionHit::NewGroup => self.open_connection_group_dialog(None),
+            ConnectionHit::New => self.open_connection_dialog(None, None),
+            ConnectionHit::NewGroup => self.open_connection_group_dialog(None, None),
             ConnectionHit::Import => self.open_import_connections_dialog(),
             ConnectionHit::Toggle(id) => {
                 if !self.connection_ui.collapsed.remove(&id) {
@@ -260,17 +263,13 @@ impl App {
                 }
             }
             ConnectionHit::Open(id) => self.open_connection_terminal(&id),
-            ConnectionHit::EditConnection(id) => self.open_connection_dialog(Some(&id)),
-            ConnectionHit::DeleteConnection(id) => self.delete_connection(&id),
-            ConnectionHit::EditGroup(id) => self.open_connection_group_dialog(Some(&id)),
-            ConnectionHit::DeleteGroup(id) => self.delete_connection_group(&id),
         }
         self.request_redraw();
         true
     }
 
-    /// 打开新建（`editing` 为 `None`）或编辑连接的对话框。
-    fn open_connection_dialog(&mut self, editing: Option<&str>) {
+    /// 打开新建（`editing` 为 `None`）或编辑连接的对话框；新建时可用 `group` 预选一个分组。
+    fn open_connection_dialog(&mut self, editing: Option<&str>, group: Option<&str>) {
         let record = editing
             .and_then(|id| self.connections.connection(id))
             .cloned();
@@ -278,48 +277,54 @@ impl App {
             return;
         }
         let editing = record.as_ref().map(|record| record.id.clone());
-        let (name_text, address, group) = match &record {
+        let known = |id: Option<&str>| {
+            id.filter(|id| self.connections.group(id).is_some())
+                .map(str::to_owned)
+        };
+        let (name_text, address, group_id) = match &record {
             Some(record) => (
                 record.name.clone(),
                 address_of(record),
-                record
-                    .group
-                    .as_deref()
-                    .and_then(|id| self.connections.group(id))
-                    .map(|group| group.name.clone())
-                    .unwrap_or_default(),
+                known(record.group.as_deref()),
             ),
-            None => (String::new(), String::new(), String::new()),
+            None => (String::new(), String::new(), known(group)),
         };
+        let group_text = group_id
+            .as_deref()
+            .map(|id| self.group_path(id))
+            .unwrap_or_default();
         let mut name = TextField::default();
         name.set_text(&name_text);
         self.show_form_dialog(FormKind::Connection { editing }, name, DialogPart::Branch);
         if let Some(dialog) = self.overlays.form_dialog.as_mut() {
+            // 地址是明文输入；`show_form_dialog` 的第二个输入框默认按口令遮住。
+            dialog.second = TextField::default();
             dialog.second.set_text(&address);
-            dialog.third.set_text(&group);
+            dialog.third.set_text(&group_text);
+            dialog.base = group_id;
         }
         self.request_redraw();
     }
 
-    /// 打开新建（`editing` 为 `None`）或编辑分组的对话框。
-    fn open_connection_group_dialog(&mut self, editing: Option<&str>) {
+    /// 打开新建（`editing` 为 `None`）或编辑分组的对话框；新建时可用 `parent` 预选上级。
+    fn open_connection_group_dialog(&mut self, editing: Option<&str>, parent: Option<&str>) {
         let group = editing.and_then(|id| self.connections.group(id)).cloned();
         if editing.is_some() && group.is_none() {
             return;
         }
         let editing = group.as_ref().map(|group| group.id.clone());
-        let (name_text, parent) = match &group {
-            Some(group) => (
-                group.name.clone(),
-                group
-                    .parent
-                    .as_deref()
-                    .and_then(|id| self.connections.group(id))
-                    .map(|parent| parent.name.clone())
-                    .unwrap_or_default(),
-            ),
-            None => (String::new(), String::new()),
+        let known = |id: Option<&str>| {
+            id.filter(|id| self.connections.group(id).is_some())
+                .map(str::to_owned)
         };
+        let (name_text, parent_id) = match &group {
+            Some(group) => (group.name.clone(), known(group.parent.as_deref())),
+            None => (String::new(), known(parent)),
+        };
+        let parent_text = parent_id
+            .as_deref()
+            .map(|id| self.group_path(id))
+            .unwrap_or_default();
         let mut name = TextField::default();
         name.set_text(&name_text);
         self.show_form_dialog(
@@ -328,7 +333,8 @@ impl App {
             DialogPart::Branch,
         );
         if let Some(dialog) = self.overlays.form_dialog.as_mut() {
-            dialog.second.set_text(&parent);
+            dialog.second.set_text(&parent_text);
+            dialog.base = parent_id;
         }
         self.request_redraw();
     }
@@ -344,6 +350,122 @@ impl App {
         self.request_redraw();
     }
 
+    /// 分组在树里的完整路径（祖先到自身，以「 / 」分隔）。
+    fn group_path(&self, id: &str) -> String {
+        let mut names = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cursor = Some(id.to_owned());
+        while let Some(current) = cursor {
+            if !seen.insert(current.clone()) {
+                break;
+            }
+            let Some(group) = self.connections.group(&current) else {
+                break;
+            };
+            names.push(group.name.clone());
+            cursor = group.parent.clone();
+        }
+        names.reverse();
+        names.join(" / ")
+    }
+
+    /// 分组选择器的候选：`(id, 显示文字)`；第 0 项是顶层。
+    fn picker_candidates(&self, exclude: Option<&str>) -> Vec<(Option<String>, String)> {
+        let mut out = vec![(None, t!("connections-group-top-level").to_owned())];
+        for (id, name, depth) in ordered_groups(&self.connections.groups, exclude) {
+            out.push((Some(id), format!("{}{name}", "  ".repeat(depth))));
+        }
+        out
+    }
+
+    /// 对话框里的某个部件是不是分组选择器（连接表单是第三个输入框，分组表单是第二个）。
+    pub(crate) fn connection_picker_part(&self, part: DialogPart) -> bool {
+        let Some(dialog) = self.overlays.form_dialog.as_ref() else {
+            return false;
+        };
+        match dialog.kind {
+            FormKind::Connection { .. } => part == DialogPart::Third,
+            FormKind::ConnectionGroup { .. } => part == DialogPart::Second,
+            _ => false,
+        }
+    }
+
+    /// 当前焦点是否停在分组选择器上。
+    pub(in crate::app) fn connection_picker_focused(&self) -> bool {
+        let Some(dialog) = self.overlays.form_dialog.as_ref() else {
+            return false;
+        };
+        self.connection_picker_part(dialog.focus)
+    }
+
+    /// 弹出分组选择菜单；`parent` 为真时选的是新建/编辑分组的上级（排除自己与子分组）。
+    pub(in crate::app) fn open_connection_group_menu(&mut self, parent: bool) {
+        let Some(dialog) = self.overlays.form_dialog.as_ref() else {
+            return;
+        };
+        let layout = self.dialog_layout();
+        let (editing, current, rect) = match (&dialog.kind, parent) {
+            (FormKind::Connection { .. }, false) => (None, dialog.base.clone(), layout.third),
+            (FormKind::ConnectionGroup { editing }, true) => {
+                (editing.clone(), dialog.base.clone(), layout.second)
+            }
+            _ => return,
+        };
+        let candidates = self.picker_candidates(editing.as_deref());
+        let selected = candidates.iter().position(|(id, _)| id == &current);
+        let (ids, labels): (Vec<_>, Vec<_>) = candidates.into_iter().unzip();
+        self.connection_ui.picker_ids = ids;
+        self.connection_ui.picker_labels = labels;
+        self.connection_ui.picker_selected = selected;
+        let target = if parent {
+            MenuTarget::ConnectionGroupParentPicker
+        } else {
+            MenuTarget::ConnectionGroupPicker
+        };
+        self.open_context_menu(target, menu_below(rect));
+    }
+
+    /// 把当前对话框的分组设为 `id`（`None` 为顶层），并填好显示文字。
+    fn set_dialog_group(&mut self, id: Option<&str>) {
+        let text = id.map(|id| self.group_path(id)).unwrap_or_default();
+        let Some(dialog) = self.overlays.form_dialog.as_mut() else {
+            return;
+        };
+        dialog.base = id.map(str::to_owned);
+        match &dialog.kind {
+            FormKind::Connection { .. } => dialog.third.set_text(&text),
+            FormKind::ConnectionGroup { .. } => dialog.second.set_text(&text),
+            _ => {}
+        }
+    }
+
+    /// 在分组选择菜单里选中第 `index` 项。
+    pub(in crate::app) fn choose_connection_group(&mut self, index: usize) {
+        let Some(id) = self.connection_ui.picker_ids.get(index).cloned() else {
+            return;
+        };
+        self.set_dialog_group(id.as_deref());
+        self.request_redraw();
+    }
+
+    /// 选择器里点「新建分组…」：把当前对话框暂存起来，开一个新建分组的对话框。
+    pub(in crate::app) fn new_connection_group_from_picker(&mut self) {
+        let Some(dialog) = self.overlays.form_dialog.take() else {
+            return;
+        };
+        self.connection_ui.return_dialog = Some(Box::new(dialog));
+        self.open_connection_group_dialog(None, None);
+    }
+
+    /// 新建分组的对话框关闭后，回到原来的连接表单。
+    pub(in crate::app) fn restore_connection_return_dialog(&mut self) {
+        if let Some(dialog) = self.connection_ui.return_dialog.take() {
+            self.overlays.form_dialog = Some(*dialog);
+            self.set_focus(Focus::Dialog);
+            self.request_redraw();
+        }
+    }
+
     /// 保存连接地址簿；失败时返回提示文字。
     fn save_connections(&mut self) -> Result<(), String> {
         let path = Connections::path().ok_or_else(|| t!("connections-error-path").to_owned())?;
@@ -354,7 +476,7 @@ impl App {
 
     /// 「新建/编辑连接」表单的主按钮。
     pub(in crate::app) fn submit_connection(&mut self) {
-        let (editing, name_text, address, group_name) = {
+        let (editing, name_text, address, group_id) = {
             let Some(dialog) = self.overlays.form_dialog.as_ref() else {
                 return;
             };
@@ -365,7 +487,7 @@ impl App {
                 editing.clone(),
                 dialog.name.text().trim().to_owned(),
                 dialog.second.text().trim().to_owned(),
-                dialog.third.text().trim().to_owned(),
+                dialog.base.clone(),
             )
         };
         if name_text.is_empty() {
@@ -376,21 +498,7 @@ impl App {
             self.flash(t!("connections-address-invalid"));
             return;
         };
-        let group = match group_name.is_empty() {
-            true => None,
-            false => match self
-                .connections
-                .groups
-                .iter()
-                .find(|group| group.name == group_name)
-            {
-                Some(group) => Some(group.id.clone()),
-                None => {
-                    self.flash(t!("connections-group-missing", name = group_name));
-                    return;
-                }
-            },
-        };
+        let group = group_id.filter(|id| self.connections.group(id).is_some());
         let existing = editing
             .as_deref()
             .and_then(|id| self.connections.connection(id))
@@ -437,7 +545,7 @@ impl App {
 
     /// 「新建/编辑分组」表单的主按钮。
     pub(in crate::app) fn submit_connection_group(&mut self) {
-        let (editing, name_text, parent_name) = {
+        let (editing, name_text, parent_id) = {
             let Some(dialog) = self.overlays.form_dialog.as_ref() else {
                 return;
             };
@@ -447,32 +555,19 @@ impl App {
             (
                 editing.clone(),
                 dialog.name.text().trim().to_owned(),
-                dialog.second.text().trim().to_owned(),
+                dialog.base.clone(),
             )
         };
         if name_text.is_empty() {
             self.flash(t!("connections-name-required"));
             return;
         }
-        let parent = match parent_name.is_empty() {
-            true => None,
-            false => match self
-                .connections
-                .groups
-                .iter()
-                .find(|group| group.name == parent_name)
-            {
-                Some(group) => Some(group.id.clone()),
-                None => {
-                    self.flash(t!("connections-group-missing", name = parent_name));
-                    return;
-                }
-            },
-        };
+        let parent = parent_id.filter(|id| self.connections.group(id).is_some());
         let existing = editing
             .as_deref()
             .and_then(|id| self.connections.group(id))
             .cloned();
+        let mut created: Option<String> = None;
         match existing {
             Some(group) => {
                 let id = group.id.clone();
@@ -488,10 +583,11 @@ impl App {
             None => {
                 let id = self.connections.new_group_id();
                 self.connections.groups.push(ConnectionGroup {
-                    id,
+                    id: id.clone(),
                     name: name_text,
                     parent,
                 });
+                created = Some(id);
             }
         }
         if let Err(problem) = self.save_connections() {
@@ -499,6 +595,9 @@ impl App {
             return;
         }
         self.close_form_dialog();
+        if let Some(id) = created {
+            self.set_dialog_group(Some(&id));
+        }
         self.flash(t!("connections-saved"));
     }
 
@@ -577,8 +676,153 @@ impl App {
         self.flash(t!("connections-imported", count = added));
     }
 
-    /// 删除连接：移出地址簿、删掉以连接标识保存的密码；已打开的终端不受影响。
-    fn delete_connection(&mut self, id: &str) {
+    /// 右键点在连接视图上：鼠标下的连接或分组对应的菜单目标（空白处为 `None`）。
+    pub(in crate::app) fn connection_context_target(&self, x: f32, y: f32) -> Option<MenuTarget> {
+        if y < self.panel_rect().y {
+            return None;
+        }
+        let hit = self
+            .connection_ui
+            .hits
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, hit)| hit)?;
+        match hit {
+            ConnectionHit::Open(id) => Some(MenuTarget::Connection(id.clone())),
+            ConnectionHit::Toggle(id) => Some(MenuTarget::ConnectionGroup(id.clone())),
+            _ => None,
+        }
+    }
+
+    /// 连接、分组与分组选择器右键菜单的条目。
+    pub(in crate::app) fn connection_menu_entries(&self, target: &MenuTarget) -> Vec<MenuEntry> {
+        match target {
+            MenuTarget::Connection(id) => {
+                if self.connections.connection(id).is_none() {
+                    return Vec::new();
+                }
+                vec![
+                    MenuEntry::Item(MenuCommand::ConnectionOpen, true),
+                    MenuEntry::Item(MenuCommand::ConnectionEdit, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::ConnectionDelete, true),
+                ]
+            }
+            MenuTarget::ConnectionGroup(id) => {
+                if self.connections.group(id).is_none() {
+                    return Vec::new();
+                }
+                vec![
+                    MenuEntry::Item(MenuCommand::ConnectionNewInGroup, true),
+                    MenuEntry::Item(MenuCommand::ConnectionNewSubgroup, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::ConnectionEditGroup, true),
+                    MenuEntry::Item(MenuCommand::ConnectionDeleteGroup, true),
+                ]
+            }
+            MenuTarget::ConnectionGroupPicker | MenuTarget::ConnectionGroupParentPicker => {
+                let mut entries: Vec<MenuEntry> = self
+                    .connection_ui
+                    .picker_labels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| MenuEntry::Item(MenuCommand::ConnectionGroupPick(i), true))
+                    .collect();
+                if matches!(target, MenuTarget::ConnectionGroupPicker) {
+                    entries.push(MenuEntry::Separator);
+                    entries.push(MenuEntry::Item(
+                        MenuCommand::ConnectionGroupNewInPicker,
+                        true,
+                    ));
+                }
+                entries
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// 执行连接视图菜单里的命令。
+    pub(in crate::app) fn run_connection_menu_command(
+        &mut self,
+        target: &MenuTarget,
+        command: MenuCommand,
+    ) {
+        match target {
+            MenuTarget::Connection(id) => match command {
+                MenuCommand::ConnectionOpen => self.open_connection_terminal(id),
+                MenuCommand::ConnectionEdit => self.open_connection_dialog(Some(id), None),
+                MenuCommand::ConnectionDelete => self.ask_delete_connection(id),
+                _ => {}
+            },
+            MenuTarget::ConnectionGroup(id) => match command {
+                MenuCommand::ConnectionNewInGroup => self.open_connection_dialog(None, Some(id)),
+                MenuCommand::ConnectionNewSubgroup => {
+                    self.open_connection_group_dialog(None, Some(id))
+                }
+                MenuCommand::ConnectionEditGroup => {
+                    self.open_connection_group_dialog(Some(id), None)
+                }
+                MenuCommand::ConnectionDeleteGroup => self.ask_delete_connection_group(id),
+                _ => {}
+            },
+            MenuTarget::ConnectionGroupPicker | MenuTarget::ConnectionGroupParentPicker => {
+                match command {
+                    MenuCommand::ConnectionGroupPick(i) => self.choose_connection_group(i),
+                    MenuCommand::ConnectionGroupNewInPicker => {
+                        self.new_connection_group_from_picker()
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 删除连接前先确认：移出地址簿、删掉以连接标识保存的密码；已打开的终端不受影响。
+    fn ask_delete_connection(&mut self, id: &str) {
+        let Some(record) = self.connections.connection(id).cloned() else {
+            return;
+        };
+        let title = t!("connections-delete-title", name = record.name.as_str());
+        let detail = address_of(&record);
+        let id = record.id.clone();
+        self.show_confirm(&title, &detail, &t!("connections-delete"), move |yes| {
+            yes.then(|| UserEvent::ConnectionDelete(id.clone()))
+        });
+    }
+
+    /// 删除分组前先确认：成员移到顶层，子分组也变成顶层分组。
+    fn ask_delete_connection_group(&mut self, id: &str) {
+        let Some(group) = self.connections.group(id).cloned() else {
+            return;
+        };
+        let members = self
+            .connections
+            .connections
+            .iter()
+            .filter(|record| record.group.as_deref() == Some(id))
+            .count();
+        let children = self
+            .connections
+            .groups
+            .iter()
+            .filter(|group| group.parent.as_deref() == Some(id))
+            .count();
+        let title = t!("connections-group-delete-title", name = group.name);
+        let detail = t!(
+            "connections-group-delete-detail",
+            connections = members,
+            groups = children
+        );
+        let id = group.id.clone();
+        self.show_confirm(&title, &detail, &t!("connections-delete"), move |yes| {
+            yes.then(|| UserEvent::ConnectionGroupDelete(id.clone()))
+        });
+    }
+
+    /// 用户确认后删除连接。
+    pub(in crate::app) fn confirm_delete_connection(&mut self, id: &str) {
         let Some(record) = self.connections.remove_connection(id) else {
             return;
         };
@@ -590,8 +834,8 @@ impl App {
         self.connection_ui.message = Some(t!("connections-deleted", name = record.name).to_owned());
     }
 
-    /// 删除分组：成员移到顶层，子分组也变成顶层分组。
-    fn delete_connection_group(&mut self, id: &str) {
+    /// 用户确认后删除分组。
+    pub(in crate::app) fn confirm_delete_connection_group(&mut self, id: &str) {
         if !self.connections.remove_group(id) {
             return;
         }
@@ -615,6 +859,10 @@ impl App {
         let cwd = winc_backend::virtual_path(&target, b"/")
             .into_os_string()
             .into_encoded_bytes();
+        if !self.terminal_enabled() {
+            self.flash(t!("terminal-module-disabled"));
+            return;
+        }
         let args = connection_ssh_args(&record);
         self.new_editor_terminal_ssh(cwd, args, record.name.clone());
     }
@@ -650,6 +898,60 @@ pub(crate) fn connection_ssh_args(record: &ConnectionRecord) -> Vec<String> {
     }
     args.extend([destination, "--".to_owned(), "exec $SHELL -l".to_owned()]);
     args
+}
+
+/// 深度优先列出分组 `(id, 名称, 深度)`；`exclude` 及其后代不列出。
+fn ordered_groups(
+    groups: &[ConnectionGroup],
+    exclude: Option<&str>,
+) -> Vec<(String, String, usize)> {
+    let mut excluded: HashSet<String> = HashSet::new();
+    if let Some(root) = exclude {
+        excluded.insert(root.to_owned());
+        loop {
+            let before = excluded.len();
+            for group in groups {
+                if group
+                    .parent
+                    .as_deref()
+                    .is_some_and(|parent| excluded.contains(parent))
+                {
+                    excluded.insert(group.id.clone());
+                }
+            }
+            if excluded.len() == before {
+                break;
+            }
+        }
+    }
+    fn walk(
+        groups: &[ConnectionGroup],
+        parent: Option<&str>,
+        depth: usize,
+        excluded: &HashSet<String>,
+        seen: &mut HashSet<String>,
+        out: &mut Vec<(String, String, usize)>,
+    ) {
+        for group in groups {
+            let known_parent = group
+                .parent
+                .as_deref()
+                .filter(|parent| groups.iter().any(|known| known.id == *parent));
+            let matches = match parent {
+                Some(parent) => group.parent.as_deref() == Some(parent),
+                None => known_parent.is_none(),
+            };
+            if !matches || excluded.contains(&group.id) || !seen.insert(group.id.clone()) {
+                continue;
+            }
+            out.push((group.id.clone(), group.name.clone(), depth));
+            walk(groups, Some(&group.id), depth + 1, excluded, seen, out);
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    walk(groups, None, 0, &excluded, &mut seen, &mut out);
+    out
 }
 
 #[cfg(test)]

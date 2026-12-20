@@ -965,6 +965,8 @@ impl App {
             UserEvent::CommandMenu(_) => {}
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
+            UserEvent::ConnectionDelete(id) => self.confirm_delete_connection(&id),
+            UserEvent::ConnectionGroupDelete(id) => self.confirm_delete_connection_group(&id),
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),
             UserEvent::ToolChoice(answer) => self.answer_tool_choice(*answer),

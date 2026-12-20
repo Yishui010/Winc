@@ -75,6 +75,15 @@ impl App {
             MenuCommand::PluginButton(i) => self.plugin_button_icon(i),
             // 块把手菜单里的各项：复制、剪切、粘贴、删除、插入块与转换的目标。
             MenuCommand::MarkdownBlock(op) => op.icon(),
+            MenuCommand::ConnectionOpen | MenuCommand::ConnectionNewInGroup => {
+                Some(MenuIcon::Server)
+            }
+            MenuCommand::ConnectionNewSubgroup
+            | MenuCommand::ConnectionEditGroup
+            | MenuCommand::ConnectionDeleteGroup
+            | MenuCommand::ConnectionGroupNewInPicker => Some(MenuIcon::Folder),
+            MenuCommand::ConnectionEdit => Some(MenuIcon::Stroke(icons::Icon::Edit)),
+            MenuCommand::ConnectionDelete => Some(MenuIcon::Stroke(icons::Icon::Trash)),
             _ => None,
         }
     }

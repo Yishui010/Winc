@@ -853,6 +853,24 @@ pub enum MenuCommand {
     CopyLinkUrl,
     /// 块把手菜单里的一项操作：复制、剪切、粘贴、删除、插入块、转换为。
     MarkdownBlock(BlockOp),
+    /// 连接列表：打开连接。
+    ConnectionOpen,
+    /// 连接列表：编辑连接。
+    ConnectionEdit,
+    /// 连接列表：删除连接。
+    ConnectionDelete,
+    /// 分组菜单：在这个分组里新建连接。
+    ConnectionNewInGroup,
+    /// 分组菜单：在这个分组里新建子分组。
+    ConnectionNewSubgroup,
+    /// 分组菜单：编辑分组。
+    ConnectionEditGroup,
+    /// 分组菜单：删除分组。
+    ConnectionDeleteGroup,
+    /// 连接/分组对话框的分组选择器：第几个候选（按弹出时的顺序）。
+    ConnectionGroupPick(usize),
+    /// 连接/分组对话框的分组选择器：新建一个分组。
+    ConnectionGroupNewInPicker,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件原本就是 CR 时才列出。
