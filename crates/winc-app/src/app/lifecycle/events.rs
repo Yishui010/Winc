@@ -1057,6 +1057,14 @@ impl App {
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
+        let vault = self.vault_tick(now);
+        earliest(&mut wake, vault);
+        if self.focus == Focus::Vault
+            && !self.vault_tab_active()
+            && self.panels.sidebar.view != crate::layout::SidebarView::Vault
+        {
+            self.set_focus(Focus::Editor);
+        }
         if self.git_trust_due() {
             self.check_git_trust();
         }

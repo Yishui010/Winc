@@ -1,0 +1,629 @@
+//! 密码工具箱的离屏界面测试与截图。
+
+use super::*;
+use crate::app::vault::{Screen, SecretKind, VaultButton, VaultField, VaultHit, VaultState};
+use winc_vault::{Credential, KdfParams, Target, Vault, VaultData};
+
+fn kdf() -> KdfParams {
+    KdfParams {
+        memory_kib: 64,
+        iterations: 1,
+        parallelism: 1,
+    }
+}
+
+/// 两个目标、两个凭据，覆盖共享凭据、标签、TOTP 和只作文本记录的私钥路径。
+fn demo_data() -> (VaultData, String, String) {
+    let mut data = VaultData::new();
+    let mut web = Target::new("prod-web-01").unwrap();
+    web.addresses = vec![
+        "10.20.3.11".into(),
+        "https://ops.example.internal/web".into(),
+    ];
+    web.environment = "生产".into();
+    web.platform = "Linux".into();
+    web.notes = "Web 前端集群入口（经堡垒机）。".into();
+    web.tags = vec!["核心业务".into(), "SSH".into()];
+
+    let mut db = Target::new("prod-db-01").unwrap();
+    db.addresses = vec!["10.20.3.21".into()];
+    db.environment = "生产".into();
+    db.platform = "Linux".into();
+    db.notes = "主库；数据库管理员与跳板机共享账号。".into();
+    db.tags = vec!["数据库".into(), "核心业务".into()];
+
+    let mut admin = Credential::new().unwrap();
+    admin.name = "Web 运维管理员".into();
+    admin.username = "ops_admin".into();
+    admin.password = "admin-demo-password".into();
+    admin.totp = "JBSWY3DPEHPK3PXP".into();
+    admin.notes = "日常发布、日志查看；登录后跳板机二次认证。".into();
+    admin.tags = vec!["运维".into(), "SSH".into()];
+    admin.ssh_key_path = r"C:\Users\you\.ssh\id_ed25519".into();
+    admin.api_token = "demo-api-token".into();
+
+    let mut deploy = Credential::new().unwrap();
+    deploy.name = "发布账号".into();
+    deploy.username = "deploy_web".into();
+    deploy.password = "deploy-demo-password".into();
+    deploy.notes = "仅用于发布流水线与回滚。".into();
+    deploy.tags = vec!["发布".into()];
+
+    let (web_id, admin_id) = (web.id.clone(), admin.id.clone());
+    web.credential_ids = vec![admin_id.clone()];
+    db.credential_ids = vec![admin_id.clone()];
+    let _ = &deploy.id;
+    data.targets = vec![web, db];
+    data.credentials = vec![admin, deploy];
+    (data, web_id, admin_id)
+}
+
+fn vault_app(dark: bool) -> (App, String, String) {
+    let (data, target_id, credential_id) = demo_data();
+    let created = Vault::create("correct horse battery", &data, &kdf()).unwrap();
+    let vault = created.session.vault().clone();
+    let mut app = blank_app(dark);
+    let mut state = VaultState::new();
+    state.session = Some(created.session);
+    state.vault = Some(vault);
+    state.screen = Screen::Main;
+    state.target_id = Some(target_id.clone());
+    app.vault = state;
+    app.show_vault();
+    (app, target_id, credential_id)
+}
+
+/// 重绘一帧，并按命中类型点击第一个匹配的可点击区域。
+fn click_hit(app: &mut App, matches: impl Fn(&VaultHit) -> bool) -> bool {
+    paint(app);
+    let Some((x, y)) = app.vault.hits.iter().find_map(|(rect, hit)| {
+        matches(hit).then_some((rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+    }) else {
+        return false;
+    };
+    click(app, (x, y));
+    true
+}
+
+/// 返回一个测试专用的临时密码库文件路径。
+fn temp_vault_path(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("winc-vault-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("vault.json")
+}
+
+/// 点击字段并通过输入法提交文字，覆盖真实焦点与插入链路。
+fn enter(app: &mut App, field: VaultField, text: &str) {
+    assert!(
+        click_hit(app, |hit| matches!(
+            hit,
+            VaultHit::Focus(actual) if *actual == field
+        )),
+        "找不到字段 {field:?}"
+    );
+    app.on_ime(winit::event::Ime::Commit(text.to_owned()));
+}
+
+#[test]
+fn vault_main_renders_offscreen() {
+    let (mut app, _, credential_id) = vault_app(false);
+    app.vault
+        .reveal
+        .insert((credential_id, SecretKind::Password));
+    paint_once(&mut app);
+    assert!(
+        app.vault
+            .hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, crate::app::vault::VaultHit::Copy(..)))
+    );
+    shoot_if_asked(&mut app, "vault-main-light");
+}
+
+#[test]
+fn vault_target_dialog_saves_encrypted_file() {
+    let (mut app, _, _) = vault_app(false);
+    let path = temp_vault_path("target");
+    app.vault.path = Some(path.clone());
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewTarget)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Focus(VaultField::TargetName)
+    )));
+    app.on_ime(winit::event::Ime::Commit("edge-gateway".into()));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::SaveTarget)
+    )));
+
+    let data = app.vault.session.as_ref().unwrap().data();
+    assert!(
+        data.targets
+            .iter()
+            .any(|target| target.name == "edge-gateway")
+    );
+    assert!(app.vault.dialog.is_none());
+    let text = std::fs::read_to_string(&path).expect("密码工具箱应写入磁盘");
+    let reopened = Vault::from_json(&text)
+        .expect("加密信封可解析")
+        .open_with_password("correct horse battery")
+        .expect("主密码可解锁");
+    assert!(
+        reopened
+            .data()
+            .targets
+            .iter()
+            .any(|t| t.name == "edge-gateway")
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn vault_search_uses_non_secret_fields_and_filters() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Focus(VaultField::Search)
+    )));
+    app.on_ime(winit::event::Ime::Commit("ops_admin".into()));
+    app.vault.normalize_selection();
+    paint(&mut app);
+    // 用户名属于凭据；在目标列表搜索时也要带出其所属目标。
+    assert_eq!(app.vault.filtered_targets().len(), 2);
+    assert!(
+        app.vault
+            .hits
+            .iter()
+            .any(|(_, hit)| matches!(hit, VaultHit::SelectTarget(_)))
+    );
+
+    app.vault
+        .field_mut(VaultField::Search)
+        .set_text("admin-demo-password");
+    app.vault.normalize_selection();
+    assert!(app.vault.filtered_targets().is_empty());
+    assert!(app.vault.filtered_credentials().is_empty());
+
+    app.vault.field_mut(VaultField::Search).set_text("");
+    app.vault.tag = Some("数据库".into());
+    app.vault.normalize_selection();
+    let targets = app.vault.filtered_targets();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].name, "prod-db-01");
+}
+
+#[test]
+fn vault_locks_and_requires_master_password_to_unlock() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Lock)
+    )));
+    paint(&mut app);
+    assert!(app.vault.session.is_none());
+    assert_eq!(app.vault.screen, Screen::Locked);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Focus(VaultField::UnlockPassword)
+    )));
+    app.on_ime(winit::event::Ime::Commit("wrong-password".into()));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Unlock)
+    )));
+    paint(&mut app);
+    assert!(app.vault.session.is_none());
+    assert!(app.vault.error.is_some());
+
+    app.vault
+        .field_mut(VaultField::UnlockPassword)
+        .set_text("correct horse battery");
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Unlock)
+    )));
+    assert!(app.vault.session.is_some());
+    assert_eq!(app.vault.screen, Screen::Main);
+    assert!(app.vault.error.is_none());
+}
+
+#[test]
+fn vault_generator_only_fills_unsaved_password() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewCredential)
+    )));
+    assert_eq!(
+        app.vault.session.as_ref().unwrap().data().credentials.len(),
+        2
+    );
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::GeneratorOpen)
+    )));
+    let generated = app.vault.generated.clone().expect("生成器应产生密码");
+    assert_eq!(generated.len(), 20);
+    assert_eq!(app.vault.field(VaultField::CredPassword).text(), "");
+    assert_eq!(
+        app.vault.session.as_ref().unwrap().data().credentials.len(),
+        2
+    );
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::GeneratorApply)
+    )));
+    assert_eq!(app.vault.field(VaultField::CredPassword).text(), generated);
+    assert!(!app.vault.generator_open);
+    assert_eq!(
+        app.vault.session.as_ref().unwrap().data().credentials.len(),
+        2
+    );
+}
+
+#[test]
+fn vault_auth_screens_render() {
+    let (mut app, _, _) = vault_app(false);
+    app.vault.session = None;
+    app.vault.screen = Screen::Locked;
+    app.vault.target_id = None;
+    shoot_if_asked(&mut app, "vault-locked-light");
+
+    let mut setup = blank_app(false);
+    setup.vault = VaultState::new();
+    setup.show_vault();
+    shoot_if_asked(&mut setup, "vault-setup-light");
+
+    let (mut reset, _, _) = vault_app(false);
+    reset.vault.session = None;
+    reset.vault.screen = Screen::Reset;
+    reset.vault.target_id = None;
+    shoot_if_asked(&mut reset, "vault-reset-light");
+
+    let (mut recovery, _, _) = vault_app(false);
+    recovery.vault.screen = Screen::Recovery;
+    recovery.vault.recovery_key = Some("WINC-ATFQ-TG4U-Q522-G6S4-DDPD-BP8H".into());
+    recovery.vault.target_id = None;
+    shoot_if_asked(&mut recovery, "vault-recovery-light");
+}
+
+#[test]
+fn vault_dialog_screens_render() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewTarget)
+    )));
+    shoot_if_asked(&mut app, "vault-target-dialog-light");
+
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewCredential)
+    )));
+    shoot_if_asked(&mut app, "vault-credential-dialog-light");
+
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewCredential)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::GeneratorOpen)
+    )));
+    shoot_if_asked(&mut app, "vault-generator-light");
+
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Settings)
+    )));
+    shoot_if_asked(&mut app, "vault-settings-light");
+
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Settings)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::ChangeMaster)
+    )));
+    shoot_if_asked(&mut app, "vault-master-dialog-light");
+
+    let (mut app, _, credential_id) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| {
+        matches!(hit, VaultHit::EditCredential(id) if id == &credential_id)
+    }));
+    shoot_if_asked(&mut app, "vault-credential-edit-light");
+}
+
+#[test]
+fn vault_dark_search_and_confirm_render() {
+    let (mut app, _, credential_id) = vault_app(true);
+    app.vault
+        .reveal
+        .insert((credential_id, SecretKind::Password));
+    app.vault.field_mut(VaultField::Search).set_text("10.20.3");
+    app.vault.normalize_selection();
+    shoot_if_asked(&mut app, "vault-search-dark");
+
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::DeleteTarget)
+    )));
+    shoot_if_asked(&mut app, "vault-delete-confirm-light");
+}
+
+#[test]
+fn vault_setup_recovery_and_password_changes_persist() {
+    let path = temp_vault_path("setup");
+    let mut app = blank_app(false);
+    let mut state = VaultState::new();
+    state.path = Some(path.clone());
+    app.vault = state;
+    app.show_vault();
+
+    enter(&mut app, VaultField::SetupPassword, "initial-pass-123");
+    enter(&mut app, VaultField::SetupConfirm, "initial-pass-123");
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::ToggleAck)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::CreateVault)
+    )));
+    assert_eq!(app.vault.screen, Screen::Recovery);
+    let first_key = app.vault.recovery_key.clone().expect("应显示恢复密钥");
+    assert!(first_key.starts_with("WINC-"));
+
+    let text = std::fs::read_to_string(&path).expect("应写出加密信封");
+    assert!(!text.contains("initial-pass-123"));
+    let envelope = Vault::from_json(&text).expect("信封可解析");
+    assert!(envelope.open_with_password("initial-pass-123").is_ok());
+    assert!(envelope.open_with_password("wrong-password").is_err());
+    assert!(envelope.open_with_recovery_key(&first_key).is_ok());
+
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::ToggleAck)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::RecoveryDone)
+    )));
+    assert_eq!(app.vault.screen, Screen::Main);
+
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Settings)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::ChangeMaster)
+    )));
+    app.vault
+        .field_mut(VaultField::ChangeCurrent)
+        .set_text("initial-pass-123");
+    app.vault
+        .field_mut(VaultField::ChangeNew)
+        .set_text("changed-pass-456");
+    app.vault
+        .field_mut(VaultField::ChangeConfirm)
+        .set_text("changed-pass-456");
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::SavePassword)
+    )));
+    assert!(app.vault.dialog.is_none());
+    assert!(app.vault.error.is_none());
+    let text = std::fs::read_to_string(&path).expect("改主密码后应写入");
+    let envelope = Vault::from_json(&text).expect("信封可解析");
+    assert!(envelope.open_with_password("changed-pass-456").is_ok());
+    assert!(envelope.open_with_password("initial-pass-123").is_err());
+
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Lock)
+    )));
+    assert_eq!(app.vault.screen, Screen::Locked);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::ShowReset)
+    )));
+    assert_eq!(app.vault.screen, Screen::Reset);
+    app.vault
+        .field_mut(VaultField::ResetRecovery)
+        .set_text(&first_key);
+    app.vault
+        .field_mut(VaultField::ResetPassword)
+        .set_text("reset-pass-789");
+    app.vault
+        .field_mut(VaultField::ResetConfirm)
+        .set_text("reset-pass-789");
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::ResetMaster)
+    )));
+    assert_eq!(app.vault.screen, Screen::Recovery);
+    let second_key = app.vault.recovery_key.clone().expect("应显示新的恢复密钥");
+    assert_ne!(second_key, first_key);
+    let text = std::fs::read_to_string(&path).expect("重置后应写入");
+    let envelope = Vault::from_json(&text).expect("信封可解析");
+    assert!(envelope.open_with_password("reset-pass-789").is_ok());
+    assert!(envelope.open_with_password("changed-pass-456").is_err());
+    assert!(envelope.open_with_recovery_key(&second_key).is_ok());
+    assert!(envelope.open_with_recovery_key(&first_key).is_err());
+
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn vault_shared_credential_and_delete_semantics() {
+    let (mut app, web_id, _) = vault_app(false);
+    let path = temp_vault_path("shared");
+    app.vault.path = Some(path.clone());
+    let db_id = app
+        .vault
+        .session
+        .as_ref()
+        .unwrap()
+        .data()
+        .targets
+        .iter()
+        .find(|target| target.name == "prod-db-01")
+        .unwrap()
+        .id
+        .clone();
+
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewCredential)
+    )));
+    assert_eq!(app.vault.links.len(), 1);
+    enter(&mut app, VaultField::CredName, "共享 API 令牌");
+    app.vault
+        .field_mut(VaultField::CredUsername)
+        .set_text("operator");
+    app.vault
+        .field_mut(VaultField::CredPassword)
+        .set_text("shared-secret");
+    assert!(click_hit(&mut app, |hit| {
+        matches!(hit, VaultHit::LinkToggle(id) if id == &db_id)
+    }));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::SaveCredential)
+    )));
+    let data = app.vault.session.as_ref().unwrap().data();
+    let shared = data
+        .credentials
+        .iter()
+        .find(|credential| credential.name == "共享 API 令牌")
+        .cloned()
+        .expect("新凭据应保存");
+    assert_eq!(data.credentials.len(), 3);
+    for target in &data.targets {
+        assert!(target.credential_ids.contains(&shared.id));
+    }
+    assert_eq!(data.credentials_for_target(&web_id).len(), 2);
+    assert_eq!(data.credentials_for_target(&db_id).len(), 2);
+
+    assert!(click_hit(&mut app, |hit| {
+        matches!(hit, VaultHit::SelectTarget(id) if id == &db_id)
+    }));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::DeleteTarget)
+    )));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    let data = app.vault.session.as_ref().unwrap().data();
+    assert!(!data.targets.iter().any(|target| target.id == db_id));
+    assert!(data.credential(&shared.id).is_some());
+    assert_eq!(data.credentials.len(), 3);
+
+    assert!(click_hit(&mut app, |hit| {
+        matches!(hit, VaultHit::DeleteCredential(id) if id == &shared.id)
+    }));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    let data = app.vault.session.as_ref().unwrap().data();
+    assert!(data.credential(&shared.id).is_none());
+    assert_eq!(data.credentials.len(), 2);
+    assert!(
+        data.targets
+            .iter()
+            .all(|target| !target.credential_ids.contains(&shared.id))
+    );
+    let reopened = Vault::from_json(&std::fs::read_to_string(&path).unwrap())
+        .unwrap()
+        .open_with_password("correct horse battery")
+        .unwrap();
+    assert!(reopened.data().credential(&shared.id).is_none());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn vault_secret_copy_clears_and_idle_locks() {
+    let (mut app, _, credential_id) = vault_app(false);
+    let copy_secret = |app: &mut App, id: &str| {
+        assert!(click_hit(app, |hit| {
+            matches!(hit, VaultHit::Copy(hit_id, SecretKind::Password) if hit_id == id)
+        }));
+    };
+    copy_secret(&mut app, &credential_id);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("admin-demo-password"));
+    assert!(click_hit(&mut app, |hit| {
+        matches!(hit, VaultHit::Action(VaultButton::Lock))
+    }));
+    assert!(app.vault.session.is_none());
+
+    let (mut app, _, credential_id) = vault_app(false);
+    copy_secret(&mut app, &credential_id);
+    let until = app.vault.copy.as_ref().unwrap().1;
+    app.vault_tick(until);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(""));
+
+    copy_secret(&mut app, &credential_id);
+    app.set_clipboard("unrelated clipboard text".into(), false);
+    let until = app.vault.copy.as_ref().unwrap().1;
+    app.vault_tick(until);
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some("unrelated clipboard text")
+    );
+
+    app.vault.last_activity = std::time::Instant::now() - std::time::Duration::from_secs(301);
+    app.vault_tick(std::time::Instant::now());
+    assert!(app.vault.session.is_none());
+    assert_eq!(app.vault.screen, Screen::Locked);
+}
+
+#[test]
+fn locked_vault_only_takes_keys_while_its_tab_is_active() {
+    let (mut app, _, _) = vault_app(false);
+    app.lock_vault("manual lock");
+    assert!(app.vault_tab_active());
+    assert!(app.vault_keyboard_modal());
+
+    let other = app.editor.new_untitled();
+    app.activate_tab(other);
+    assert!(!app.vault_tab_active());
+    assert!(!app.vault_keyboard_modal());
+
+    app.show_vault();
+    assert!(app.vault_tab_active());
+    assert!(app.vault_keyboard_modal());
+    assert_eq!(
+        app.editor.documents.iter().filter(|doc| doc.vault).count(),
+        1
+    );
+}
+
+#[test]
+fn vault_sidebar_click_from_another_tab_reopens_the_vault() {
+    let (mut app, _, _) = vault_app(false);
+    app.lock_vault("manual lock");
+    let other = app.editor.new_untitled();
+    app.activate_tab(other);
+    assert!(!app.vault_tab_active());
+
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Open)
+    )));
+    assert!(app.vault_tab_active());
+    assert_eq!(app.vault.screen, Screen::Locked);
+}

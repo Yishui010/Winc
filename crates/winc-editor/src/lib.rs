@@ -534,6 +534,14 @@ impl Editor {
         index
     }
 
+    /// 新建密码工具箱标签并激活，返回它在标签列表中的下标。
+    pub fn new_vault(&mut self, title: &str) -> usize {
+        let id = self.allocate_id();
+        let index = self.insert_tab(Document::vault(id, title));
+        self.active = Some(index);
+        index
+    }
+
     /// 把阅读标签 `id` 的内容换成 `reading`，标题不变，不切换标签；返回是否有这个标签。
     ///
     /// 用于后台取回的内容到达时：标签在此期间已经关闭时不再打开。
@@ -625,6 +633,7 @@ impl Editor {
         let existing = self.documents.iter().position(|d| {
             Some(d.id) != except
                 && !d.terminal
+                && !d.vault
                 && d.path.is_none()
                 && d.title.as_deref() == Some(title)
         });

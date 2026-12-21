@@ -19,6 +19,7 @@ mod file_drop;
 mod jump_list;
 mod pointer;
 mod reveal;
+mod session;
 mod shortcut_icon;
 mod taskbar;
 mod theme;
@@ -26,7 +27,9 @@ mod touch;
 
 pub(crate) use browser::open_in_browser;
 #[cfg_attr(test, allow(unused_imports))]
-pub(crate) use clipboard::{ClipboardImage, clipboard_has_image, clipboard_image};
+pub(crate) use clipboard::{
+    ClipboardImage, clipboard_has_image, clipboard_image, mark_secret_clipboard,
+};
 pub use cloak::{set_cloaked, show_cloaked};
 pub use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;
@@ -39,6 +42,7 @@ pub use file_drop::{FileDrag, FileDrop};
 pub use jump_list::sync_jump_list;
 pub use pointer::{mouse_location, topmost_at_cursor};
 pub use reveal::reveal_in_file_manager;
+pub(crate) use session::session_locked;
 pub use shortcut_icon::sync_shortcut_icon;
 pub use theme::system_theme;
 pub use touch::{WindowHitTest, WindowInput};

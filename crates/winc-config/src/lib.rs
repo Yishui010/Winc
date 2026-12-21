@@ -46,6 +46,6 @@ pub use state::{
     MAX_PLUGIN_INPUT_PROJECTS, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PaneNode, PluginSource,
     PluginUpdate, RECENT_IN_MENU, RegistrySource, RegistryStatus, RepoChangelists, Session,
     SessionPane, SessionPanes, SessionRepositories, State, Tab, TerminalEditor, TerminalGroup,
-    TerminalSession, WindowFrame, state_path, terminal_outputs_dir,
+    TerminalSession, WindowFrame, state_path, terminal_outputs_dir, vault_path,
 };
 pub use version::compare_versions;

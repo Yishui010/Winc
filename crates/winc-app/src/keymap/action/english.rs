@@ -250,6 +250,7 @@ impl Action {
             ToggleSidebar => "Toggle Sidebar",
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",
+            ShowVault => "Show Password Vault",
             ShowOutline => "Show or Hide Outline",
             IncreaseFontSize => "Increase Font Size",
             DecreaseFontSize => "Decrease Font Size",

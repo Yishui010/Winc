@@ -5,11 +5,14 @@
 //! `"PNG"` 原样交出，位图由 `Clipboard::image` 转成 RGBA。macOS 上同样不经 arboard，见
 //! `crate::macos`。
 
+use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW,
+    RegisterClipboardFormatW, SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows_sys::Win32::System::Ole::{CF_DIB, CF_DIBV5};
 
 /// 剪贴板被别的程序占用时打开的尝试次数和每次之间的等待；取自调参，最长等约 40 毫秒。
@@ -61,6 +64,59 @@ pub(crate) fn clipboard_has_image() -> bool {
         format_id("PNG").is_some_and(|format| IsClipboardFormatAvailable(format) != 0)
             || IsClipboardFormatAvailable(u32::from(CF_DIBV5)) != 0
             || IsClipboardFormatAvailable(u32::from(CF_DIB)) != 0
+    }
+}
+
+/// 给当前系统剪贴板内容加上“不要进入剪贴板历史/云同步”的格式标记。
+///
+/// 只添加这些标记，不清空已有内容。系统或其它剪贴板监视程序不支持时静默退回；
+/// 调用方仍继续使用 30 秒自动清除兜底。
+#[allow(unsafe_code)] // OpenClipboard、GlobalAlloc、SetClipboardData
+pub(crate) fn mark_secret_clipboard() -> bool {
+    const FORMATS: [(&str, u32); 3] = [
+        ("ExcludeClipboardContentFromMonitorProcessing", 1),
+        ("CanIncludeInClipboardHistory", 0),
+        ("CanUploadToCloudClipboard", 0),
+    ];
+    // SAFETY: 剪贴板打开期间只写入本函数分配的 DWORD 内存块；SetClipboardData 成功后
+    // 所有权交给系统，失败时由这里释放。
+    unsafe {
+        let opened = (0..OPEN_TRIES).any(|attempt| {
+            let ok = OpenClipboard(std::ptr::null_mut()) != 0;
+            if !ok && attempt + 1 < OPEN_TRIES {
+                std::thread::sleep(OPEN_WAIT);
+            }
+            ok
+        });
+        if !opened {
+            return false;
+        }
+        let mut all = true;
+        for (name, value) in FORMATS {
+            let Some(format) = format_id(name) else {
+                all = false;
+                continue;
+            };
+            let handle = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of::<u32>());
+            if handle.is_null() {
+                all = false;
+                continue;
+            }
+            let ptr = GlobalLock(handle).cast::<u32>();
+            if ptr.is_null() {
+                GlobalFree(handle);
+                all = false;
+                continue;
+            }
+            ptr.write(value);
+            GlobalUnlock(handle);
+            if SetClipboardData(format, handle).is_null() {
+                GlobalFree(handle);
+                all = false;
+            }
+        }
+        CloseClipboard();
+        all
     }
 }
 

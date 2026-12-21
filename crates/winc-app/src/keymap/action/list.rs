@@ -251,6 +251,7 @@ pub const ACTIONS: &[Action] = {
         ToggleSidebar,
         FocusSidebar,
         ShowFiles,
+        ShowVault,
         ShowOutline,
         IncreaseFontSize,
         DecreaseFontSize,

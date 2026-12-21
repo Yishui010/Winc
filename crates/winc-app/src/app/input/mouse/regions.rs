@@ -508,6 +508,7 @@ impl App {
                 SidebarView::Search => self.show_global_search(false, None),
                 SidebarView::Commit => self.show_commit(),
                 SidebarView::Connections => self.show_connections(),
+                SidebarView::Vault => self.show_vault(),
             }
 
             return true;

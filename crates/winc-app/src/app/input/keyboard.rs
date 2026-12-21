@@ -184,6 +184,10 @@ impl App {
             self.on_key_settings(event, &base, cmd);
             return;
         }
+        // 密码工具箱的解锁、首次创建和表单对话框是模态的，打开时按键不再落到后面的界面。
+        if self.vault_keyboard_modal() && self.on_key_vault(event, &base, cmd) {
+            return;
+        }
 
         // 全屏查看图时，关闭、缩放等按键先交给查看器处理。
         if self.diagram_view_key(&event.logical_key, &base, cmd) {
@@ -261,6 +265,9 @@ impl App {
             Focus::TerminalFind => self.on_key_terminal_find(event, &base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, &base, cmd),
             Focus::TabRename => self.on_key_tab_rename(event, &base, cmd),
+            Focus::Vault => {
+                self.on_key_vault(event, &base, cmd);
+            }
         }
     }
 

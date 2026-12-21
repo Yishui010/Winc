@@ -31,6 +31,7 @@ catalog![
     "format",
     "menu",
     "lsp",
+    "vault",
 ];
 
 /// 返回 `locale` 的各文件名及其内容。

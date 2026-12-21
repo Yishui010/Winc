@@ -47,6 +47,7 @@ mod status;
 mod suggest;
 mod terminal;
 mod tooltip;
+mod vault;
 mod workspace;
 
 use card::{blend_card, draw_card_ghost, draw_moving_card, draw_pop_in};
@@ -89,6 +90,8 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
         terminal::draw_editor_terminal(app, frame);
     } else if app.editor.active().is_some_and(|doc| doc.sftp) {
         workspace::sftp::draw_editor_sftp(app, frame);
+    } else if app.editor.active().is_some_and(|doc| doc.vault) {
+        vault::draw_editor_vault(app, frame);
     } else {
         editor::draw_editor(app, frame);
     }
@@ -202,6 +205,7 @@ fn draw_linux_window_border(app: &App, frame: &mut Frame<'_>) {
 
 fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     app.overlays.swatch_hits.borrow_mut().clear();
+    app.vault.hits.clear();
     app.track_card(Card::Plugin, app.overlays.plugin_input.is_some());
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) {

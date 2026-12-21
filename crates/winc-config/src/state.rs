@@ -1244,6 +1244,16 @@ pub fn state_path() -> Option<PathBuf> {
     Some(dir.join("state.json"))
 }
 
+/// 返回密码工具箱加密信封的保存路径：与状态文件放在同一用户目录，便携版放在便携数据目录。
+///
+/// - Windows：`%LOCALAPPDATA%\winc\vault.json`
+/// - macOS：`~/Library/Application Support/winc/vault.json`
+/// - Linux：`$XDG_STATE_HOME/winc/vault.json`，未设置时为 `~/.local/state/winc/vault.json`
+pub fn vault_path() -> Option<PathBuf> {
+    let dir = crate::files::portable_dir().or_else(user_state_dir)?;
+    Some(dir.join("vault.json"))
+}
+
 /// 返回保存终端最近输出的目录：状态文件 `state` 旁的 `terminals`。
 pub fn terminal_outputs_dir(state: &Path) -> Option<PathBuf> {
     Some(state.parent()?.join("terminals"))

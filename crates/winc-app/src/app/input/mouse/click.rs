@@ -213,6 +213,11 @@ impl App {
             return;
         }
 
+        // 密码工具箱在主编辑区和侧栏内容区自己分派点击；模态时只让主编辑区内的对话框取键。
+        if self.vault_mouse_down(button, x, y) {
+            return;
+        }
+
         let control_click = cfg!(target_os = "macos")
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();

@@ -30,6 +30,10 @@ mod snapshot;
 mod status;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
+pub(crate) mod vault;
+mod vault_actions;
+pub(crate) mod vault_forms;
+mod vault_hello;
 pub(crate) mod vim;
 pub(crate) mod workspace;
 
@@ -597,6 +601,8 @@ pub enum Focus {
     Setting,
     /// 设置浮层已打开且没有输入框在编辑：方向键在设置项之间移动并修改值。
     Settings,
+    /// 密码工具箱页面或它打开的对话框中的输入框。
+    Vault,
     /// 设置中「快捷键」页的搜索框。
     KeySearch,
     /// 设置中「插件」页的筛选框。
@@ -1074,6 +1080,8 @@ pub struct App {
     pub(crate) connections: winc_config::connections::Connections,
     /// 本窗口「连接」视图的状态。
     pub(crate) connection_ui: connections::ConnectionUi,
+    /// 本窗口的密码工具箱状态。
+    pub(crate) vault: vault::VaultState,
     /// 连接终端的 `ssh` 使用的 askpass 端点：每个终端一个，随窗口存活。
     pub(crate) terminal_askpass: Vec<crate::askpass::Listener>,
     /// 连接终端的 `ssh` 发来的输入请求。

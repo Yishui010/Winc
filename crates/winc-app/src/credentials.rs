@@ -82,6 +82,10 @@ const PLUGIN: &str = "Winc Plugin";
 const GITHUB: &str = "Winc GitHub";
 /// GitHub 令牌的条目名。
 const GITHUB_ENTRY: &str = "token";
+/// 密码工具箱 Windows Hello 解锁材料所属的服务名。
+const VAULT: &str = "Winc Vault";
+/// 密码工具箱 Windows Hello 解锁材料的条目名。
+const VAULT_HELLO: &str = "windows-hello";
 
 /// 一份已保存的凭据。
 #[derive(Clone, PartialEq, Eq)]
@@ -324,6 +328,21 @@ pub(crate) fn save_github_token(token: &str) -> bool {
 /// 删除已保存的 GitHub 令牌。应在后台线程调用。
 pub(crate) fn forget_github_token() {
     imp::delete(GITHUB, GITHUB_ENTRY);
+}
+
+/// 返回 Windows Hello 解锁材料的随机秘密；没有保存时返回 `None`。
+pub(crate) fn find_vault_hello_secret() -> Option<String> {
+    imp::get(VAULT, VAULT_HELLO)
+}
+
+/// 保存 Windows Hello 解锁材料的随机秘密，返回是否成功。
+pub(crate) fn save_vault_hello_secret(secret: &str) -> bool {
+    imp::set(VAULT, VAULT_HELLO, secret)
+}
+
+/// 删除 Windows Hello 解锁材料。
+pub(crate) fn forget_vault_hello_secret() {
+    imp::delete(VAULT, VAULT_HELLO);
 }
 
 /// 返回条目 `names` 涉及的地址数：同一地址的两个条目只计一次。

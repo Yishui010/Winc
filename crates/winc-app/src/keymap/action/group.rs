@@ -228,6 +228,7 @@ impl Action {
             ToggleSidebar
             | FocusSidebar
             | ShowFiles
+            | ShowVault
             | ShowOutline
             | IncreaseFontSize
             | DecreaseFontSize

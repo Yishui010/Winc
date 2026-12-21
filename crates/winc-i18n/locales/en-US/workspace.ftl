@@ -698,6 +698,7 @@ workspace-picker-snippets-placeholder = Search snippets
 workspace-picker-no-matching-snippets = No matching snippets
 
 workspace-sidebar-connections = Connections
+workspace-sidebar-vault = Password Vault
 
 connections-empty = No saved connections yet
 connections-create = New Connection

@@ -10,6 +10,7 @@ homepage.workspace = true
 
 [dependencies]
 winc-emoji.workspace = true
+winc-vault.workspace = true
 winc-backend.workspace = true
 winc-config.workspace = true
 winc-core.workspace = true
@@ -24,6 +25,7 @@ winc-vim.workspace = true
 winc-pty.workspace = true
 winc-i18n.workspace = true
 winc-version.workspace = true
+getrandom.workspace = true
 winit.workspace = true
 ropey.workspace = true
 arboard.workspace = true
@@ -72,6 +74,7 @@ rfd = { version = "0.15", default-features = false }
 # 跳转列表、快捷方式图标、拖出文件等 COM 接口；版本与 winc-preview 保持一致。
 windows = { version = "0.62", default-features = false, features = [
     "std",
+    "Security_Credentials_UI",
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
@@ -85,6 +88,8 @@ windows = { version = "0.62", default-features = false, features = [
 ] }
 # 实现拖放来源（`IDropSource`）的 `#[implement]` 宏引用此包；版本随 `windows`。
 windows-core = { version = "0.62", default-features = false }
+# Windows Hello 的 UserConsentVerifier 返回 WinRT 异步操作，取结果要用它的 join 方法。
+windows-future = { version = "0.3", default-features = false, features = ["std"] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -100,6 +105,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_Time",

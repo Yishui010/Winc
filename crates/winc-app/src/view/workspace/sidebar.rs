@@ -57,6 +57,11 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
+    if app.panels.sidebar.view == SidebarView::Vault {
+        vault::draw_vault_sidebar(app, frame);
+        return;
+    }
+
     draw_project_header(app, frame);
     draw_tree(app, frame);
     if !app.outline_docked() {

@@ -162,6 +162,7 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         New,
         Find,
         Quick,
+        Vault,
         Sidebar,
         Settings,
     }
@@ -195,6 +196,7 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
             t!("editor-welcome-find-in-files"),
             Action::FindInFiles,
         ),
+        (Icon::Vault, t!("vault-title"), Action::ShowVault),
         (
             Icon::Sidebar,
             t!("editor-welcome-toggle-sidebar"),
@@ -235,6 +237,7 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
             Icon::New => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, editor),
             Icon::Find => icons::search(frame, (cx, cy), 1.0, color, editor),
             Icon::Quick => icons::files(frame, (cx, cy), 1.0, color, editor),
+            Icon::Vault => icons::lock(frame, (cx, cy), color, editor),
             Icon::Sidebar => icons::sidebar(frame, (cx, cy), true, color, editor),
             Icon::Settings => icons::gear(frame, (cx, cy), color, editor),
         }

@@ -221,6 +221,10 @@ impl App {
         {
             return;
         }
+        // 密码工具箱的列表与详情有独立的滚动位置，不进入底层编辑区的滚动逻辑。
+        if self.vault_wheel(delta) {
+            return;
+        }
         self.dismiss_hover_card();
         if self.git.log.refs_popover.is_some() && !covered {
             let dy = match delta {

@@ -589,6 +589,7 @@ workspace-picker-snippets-placeholder = 搜索代码片段
 workspace-picker-no-matching-snippets = 没有匹配的代码片段
 
 workspace-sidebar-connections = 连接
+workspace-sidebar-vault = 密码工具箱
 
 connections-empty = 还没有保存的连接
 connections-create = 新建连接

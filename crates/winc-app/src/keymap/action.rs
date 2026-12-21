@@ -334,6 +334,8 @@ pub enum Action {
     ToggleSidebar,
     FocusSidebar,
     ShowFiles,
+    /// 在编辑区打开密码工具箱。
+    ShowVault,
     ShowOutline,
     IncreaseFontSize,
     DecreaseFontSize,

@@ -36,6 +36,7 @@ mod table;
 mod terminal;
 mod terminal_area;
 mod tiny;
+mod vault;
 mod windows;
 mod workspace;
 
