@@ -10,6 +10,8 @@ pub enum SettingsPage {
     General,
     /// 外观：主题、界面字体、界面的组成部分和背景图片。
     Appearance,
+    /// 密码工具箱：主密码、Windows Hello、恢复密钥、自动锁定、剪贴板和备份。
+    Vault,
     /// 编辑器：编辑区的字体、文本、显示、括号、光标、自动配对、新建文件的语言和 Vim 模式。
     Editor,
     /// 文件：标签页、文件树、路径与过滤、大纲和在文件中查找。
@@ -51,9 +53,10 @@ pub struct Modules {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 15] = [
+    pub const ALL: [SettingsPage; 16] = [
         SettingsPage::General,
         SettingsPage::Appearance,
+        SettingsPage::Vault,
         SettingsPage::Editor,
         SettingsPage::Files,
         SettingsPage::Markdown,
@@ -86,6 +89,7 @@ impl SettingsPage {
         match self {
             SettingsPage::General => t!("settings-page-general"),
             SettingsPage::Appearance => t!("settings-page-appearance"),
+            SettingsPage::Vault => t!("settings-page-vault"),
             SettingsPage::Editor => t!("settings-page-editor"),
             SettingsPage::Files => t!("settings-page-files"),
             SettingsPage::Markdown => t!("settings-page-markdown"),
@@ -113,6 +117,33 @@ impl SettingsPage {
             items,
         };
         match self {
+            SettingsPage::Vault => vec![
+                group(
+                    t!("settings-group-vault-access"),
+                    vec![
+                        S::Vault(VaultSetting::MasterPassword),
+                        S::Vault(VaultSetting::WindowsHello),
+                    ],
+                ),
+                group(
+                    t!("settings-group-vault-recovery"),
+                    vec![S::Vault(VaultSetting::RecoveryKey)],
+                ),
+                group(
+                    t!("settings-group-vault-security"),
+                    vec![
+                        S::Vault(VaultSetting::AutoLock),
+                        S::Vault(VaultSetting::Clipboard),
+                    ],
+                ),
+                group(
+                    t!("settings-group-vault-backup"),
+                    vec![
+                        S::Vault(VaultSetting::Backup),
+                        S::Vault(VaultSetting::Restore),
+                    ],
+                ),
+            ],
             SettingsPage::Plugins => listed.plugin_sections(),
             SettingsPage::General => {
                 // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
@@ -604,6 +635,7 @@ impl Setting {
     pub fn page(self) -> SettingsPage {
         use Setting as S;
         match self {
+            S::Vault(_) => SettingsPage::Vault,
             S::Language
             | S::RestoreFolder
             | S::StartupView

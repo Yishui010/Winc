@@ -10,6 +10,7 @@ settings-search-empty = 未找到匹配的設定
 ## 分類與分組。
 
 settings-page-appearance = 外觀
+settings-page-vault = 密碼工具箱
 settings-page-editor = 編輯器
 settings-page-files = 檔案
 settings-page-markdown = Markdown
@@ -1131,3 +1132,7 @@ settings-plugin-remembered-none = 無
 settings-plugin-dialog-project = 此專案
 settings-plugin-dialog-apply = 套用
 settings-plugin-dialog-palette = { $name }：{ $title }
+settings-group-vault-access = 解鎖
+settings-group-vault-recovery = 復原
+settings-group-vault-security = 安全性
+settings-group-vault-backup = 備份

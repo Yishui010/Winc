@@ -18,6 +18,10 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return;
         }
+        if let Some(icon) = self.vault_cursor_icon(x, y) {
+            self.set_cursor_icon(icon);
+            return;
+        }
         if matches!(self.pointer.drag, Drag::DiffSplit { .. }) {
             self.set_cursor_icon(CursorIcon::ColResize);
             return;

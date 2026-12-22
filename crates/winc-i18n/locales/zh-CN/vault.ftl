@@ -281,3 +281,6 @@ vault-setting-clipboard = 剪贴板
 vault-setting-clipboard-desc = 复制秘密后 30 秒自动清除，仅当剪贴板仍是该秘密时执行；用户名和地址不自动清除。
 vault-setting-encrypted-backup = 加密备份
 vault-confirm-dialog-subtitle = 请确认
+vault-settings-hello-button = 设置…
+vault-settings-restore-title = 从备份恢复
+vault-settings-restore-desc = 选择加密备份并替换当前凭据库；恢复后需使用备份时的主密码解锁。

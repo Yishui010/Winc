@@ -10,6 +10,7 @@ settings-search-empty = No matching settings
 ## Pages and groups.
 
 settings-page-appearance = Appearance
+settings-page-vault = Password vault
 settings-page-editor = Editor
 settings-page-files = Files
 settings-page-markdown = Markdown
@@ -1148,3 +1149,7 @@ settings-plugin-remembered-none = None
 settings-plugin-dialog-project = This Project
 settings-plugin-dialog-apply = Apply
 settings-plugin-dialog-palette = { $name }: { $title }
+settings-group-vault-access = Unlock
+settings-group-vault-recovery = Recovery
+settings-group-vault-security = Security
+settings-group-vault-backup = Backup

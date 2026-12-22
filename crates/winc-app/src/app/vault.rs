@@ -131,7 +131,6 @@ pub(crate) enum VaultDialog {
         target_id: Option<String>,
     },
     Password,
-    Settings,
     Confirm {
         kind: ConfirmKind,
         title: String,
@@ -185,7 +184,7 @@ pub(crate) enum VaultButton {
 }
 
 /// 绘制时记录、鼠标点击时按最新区域分派的可点击目标。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VaultHit {
     Focus(VaultField),
     Action(VaultButton),
@@ -225,6 +224,10 @@ pub(crate) struct VaultState {
     pub reveal: HashSet<(String, SecretKind)>,
     /// 本帧的命中区域，由视图层每次重绘前清空并重新填入。
     pub hits: Vec<(Rect, VaultHit)>,
+    /// 指针下的命中目标；由鼠标移动时按上一帧的命中区域更新。
+    pub hovered: Option<VaultHit>,
+    /// 已按下、尚未松开的命中目标。
+    pub pressed: Option<VaultHit>,
     /// 左列表与右详情的视口及内容高度，用于滚轮滚动。
     pub targets_viewport: Option<Rect>,
     pub detail_viewport: Option<Rect>,
@@ -298,6 +301,8 @@ impl VaultState {
             tag: None,
             reveal: HashSet::new(),
             hits: Vec::new(),
+            hovered: None,
+            pressed: None,
             targets_viewport: None,
             detail_viewport: None,
             targets_content_h: 0.0,
@@ -579,6 +584,8 @@ impl App {
         self.vault.dialog = None;
         self.vault.focus = None;
         self.vault.reveal.clear();
+        self.vault.hovered = None;
+        self.vault.pressed = None;
         self.vault.links.clear();
         self.vault.generated = None;
         self.vault.generator_open = false;

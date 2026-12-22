@@ -308,3 +308,6 @@ vault-setting-clipboard = Clipboard
 vault-setting-clipboard-desc = Copied secrets are cleared after 30 seconds, but only if the clipboard still contains that secret. Usernames and addresses aren’t cleared automatically.
 vault-setting-encrypted-backup = Encrypted backups
 vault-confirm-dialog-subtitle = Please confirm
+vault-settings-hello-button = Set up…
+vault-settings-restore-title = Restore from backup
+vault-settings-restore-desc = Choose an encrypted backup and replace the current vault. Unlock it with the master password used when that backup was made.

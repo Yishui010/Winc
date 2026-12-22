@@ -318,6 +318,7 @@ impl App {
             Request::CommunityReadme(doc) => self.open_community_readme_of(doc),
             Request::Changelog(title, text) => self.show_changelog_tab(&title, text),
             Request::RunPluginCommand(id) => self.run_plugin_command_by_id(&id),
+            Request::Vault(setting) => self.vault_setting_action(setting),
         }
     }
 
@@ -1175,7 +1176,8 @@ impl App {
             | SettingControl::Preview
             | SettingControl::Link
             | SettingControl::Button
-            | SettingControl::Checks => {}
+            | SettingControl::Checks
+            | SettingControl::Info => {}
         }
     }
 
@@ -1221,7 +1223,7 @@ impl App {
             | SettingControl::Choice
             | SettingControl::Button => self.settings_open_menu(setting),
             SettingControl::Product => self.settings_copy_value(setting),
-            SettingControl::Preview => {}
+            SettingControl::Preview | SettingControl::Info => {}
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper
             | SettingControl::Themes

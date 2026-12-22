@@ -205,6 +205,7 @@ impl Setting {
                 return None;
             }
             S::KeySearch => return None,
+            S::Vault(_) => return None,
             S::Keymap
             | S::KeyMatches
             | S::NewTheme(_)
@@ -493,6 +494,7 @@ impl Setting {
             Setting::KeySearch => t!("settings-key-search"),
             Setting::Keymap => t!("settings-keys-keymap"),
             Setting::KeyMatches => t!("settings-key-matches"),
+            Setting::Vault(vault) => vault.label(),
         }
     }
 }

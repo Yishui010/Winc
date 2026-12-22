@@ -86,6 +86,42 @@ impl App {
         }
     }
 
+    /// 从 Winc 设置中执行工具箱设置项；独立设置窗口把它交给主编辑窗口。
+    pub(super) fn vault_setting_action(&mut self, setting: crate::layout::VaultSetting) {
+        use VaultButton::*;
+        if self.is_settings_window() {
+            self.hand_to_editor(crate::winc::EditorRequest::Vault(setting));
+            return;
+        }
+        self.close_settings();
+        self.show_vault();
+        let Some(_) = self.vault.session else {
+            return;
+        };
+        let action = match setting {
+            crate::layout::VaultSetting::MasterPassword => Some(ChangeMaster),
+            crate::layout::VaultSetting::WindowsHello => Some(
+                if self
+                    .vault
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.vault().has_hello())
+                {
+                    HelloDisable
+                } else {
+                    HelloEnable
+                },
+            ),
+            crate::layout::VaultSetting::RecoveryKey => Some(RotateRecovery),
+            crate::layout::VaultSetting::Backup => Some(Backup),
+            crate::layout::VaultSetting::Restore => Some(Restore),
+            crate::layout::VaultSetting::AutoLock | crate::layout::VaultSetting::Clipboard => None,
+        };
+        if let Some(action) = action {
+            self.vault_action(action);
+        }
+    }
+
     fn select_vault_target(&mut self, id: String) {
         if self.vault.target_id.as_deref() != Some(id.as_str()) {
             self.vault.target_id = Some(id);
@@ -408,7 +444,6 @@ impl App {
                     VaultDialog::Confirm { .. } => {
                         self.vault_action(VaultButton::Cancel);
                     }
-                    VaultDialog::Settings => {}
                     VaultDialog::Target { .. } => {
                         if cmd || !self.vault_focus_is_multiline() {
                             self.vault_save_target();
@@ -480,6 +515,71 @@ impl App {
         modal
     }
 
+    /// 返回窗口坐标处当前的工具箱命中目标；只应按最新一帧的命中区域调用。
+    fn vault_hit_at(&self, x: f32, y: f32) -> Option<VaultHit> {
+        self.vault
+            .hits
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, hit)| hit.clone())
+    }
+
+    /// 按当前指针更新工具箱悬停项；离开工具箱或侧栏被模态框覆盖时清空。
+    pub(crate) fn vault_pointer_move(&mut self, x: f32, y: f32) {
+        let tab = self.vault_tab_active();
+        let sidebar = self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Vault;
+        let in_editor = tab && self.layout.editor.contains(x, y);
+        let in_sidebar = sidebar && self.layout.tree.contains(x, y);
+        let hit = if in_editor || (in_sidebar && !self.vault_keyboard_modal()) {
+            self.vault_hit_at(x, y)
+        } else {
+            None
+        };
+        if self.vault.hovered != hit {
+            self.vault.hovered = hit;
+            self.request_redraw();
+        }
+        if self.vault.pressed.is_some() && !in_editor && !in_sidebar {
+            self.vault.pressed = None;
+            self.request_redraw();
+        }
+    }
+
+    /// 松开鼠标时结束按钮按压，并按当前命中刷新悬停。
+    pub(crate) fn vault_pointer_up(&mut self) {
+        let pressed = self.vault.pressed.take().is_some();
+        let (x, y) = self.pointer.mouse;
+        self.vault_pointer_move(x, y);
+        if pressed {
+            self.request_redraw();
+        }
+    }
+
+    /// 工具箱区域应显示的鼠标指针；不在区域内或正在拖其他部件时返回 `None`。
+    pub(crate) fn vault_cursor_icon(&self, x: f32, y: f32) -> Option<winit::window::CursorIcon> {
+        if !matches!(self.pointer.drag, crate::app::Drag::None) {
+            return None;
+        }
+        let tab = self.vault_tab_active();
+        let sidebar = self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Vault;
+        let in_editor = tab && self.layout.editor.contains(x, y);
+        let in_sidebar = sidebar && self.layout.tree.contains(x, y);
+        if !in_editor && !in_sidebar {
+            return None;
+        }
+        if in_sidebar && self.vault_keyboard_modal() {
+            return Some(winit::window::CursorIcon::Default);
+        }
+        Some(match self.vault_hit_at(x, y) {
+            Some(VaultHit::Focus(_)) => winit::window::CursorIcon::Text,
+            Some(_) => winit::window::CursorIcon::Pointer,
+            None => winit::window::CursorIcon::Default,
+        })
+    }
+
     /// 在工具箱的编辑区或侧栏内容区内占用鼠标按下；模态时吞掉侧栏的点击。
     pub(crate) fn vault_mouse_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
         let tab = self.vault_tab_active();
@@ -495,7 +595,8 @@ impl App {
             return true;
         }
         self.vault.touch();
-        if button == MouseButton::Left && !modal || button == MouseButton::Left && in_editor {
+        if button == MouseButton::Left && (!modal || in_editor) {
+            self.vault.pressed = self.vault_hit_at(x, y);
             self.vault_click(x, y);
         }
         self.request_redraw();

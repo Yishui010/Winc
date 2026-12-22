@@ -1,7 +1,11 @@
 //! 密码工具箱的离屏界面测试与截图。
 
 use super::*;
-use crate::app::vault::{Screen, SecretKind, VaultButton, VaultField, VaultHit, VaultState};
+use crate::app::vault::{
+    Screen, SecretKind, VaultButton, VaultField, VaultHit, VaultState, ViewMode,
+};
+use crate::layout::{Setting, SettingsPage, VaultSetting};
+use crate::winc::SettingsTarget;
 use winc_vault::{Credential, KdfParams, Target, Vault, VaultData};
 
 fn kdf() -> KdfParams {
@@ -323,6 +327,8 @@ fn vault_dialog_screens_render() {
         hit,
         VaultHit::Action(VaultButton::Settings)
     )));
+    assert!(app.settings.open);
+    assert_eq!(app.settings.selected.page(), SettingsPage::Vault);
     shoot_if_asked(&mut app, "vault-settings-light");
 
     let (mut app, _, _) = vault_app(false);
@@ -330,10 +336,10 @@ fn vault_dialog_screens_render() {
         hit,
         VaultHit::Action(VaultButton::Settings)
     )));
-    assert!(click_hit(&mut app, |hit| matches!(
-        hit,
-        VaultHit::Action(VaultButton::ChangeMaster)
-    )));
+    click_part(
+        &mut app,
+        crate::layout::SettingsPart::Action(Setting::Vault(VaultSetting::MasterPassword)),
+    );
     shoot_if_asked(&mut app, "vault-master-dialog-light");
 
     let (mut app, _, credential_id) = vault_app(false);
@@ -405,10 +411,8 @@ fn vault_setup_recovery_and_password_changes_persist() {
         hit,
         VaultHit::Action(VaultButton::Settings)
     )));
-    assert!(click_hit(&mut app, |hit| matches!(
-        hit,
-        VaultHit::Action(VaultButton::ChangeMaster)
-    )));
+    app.settings.selected = Setting::Vault(VaultSetting::MasterPassword);
+    app.settings_activate();
     app.vault
         .field_mut(VaultField::ChangeCurrent)
         .set_text("initial-pass-123");
@@ -626,4 +630,184 @@ fn vault_sidebar_click_from_another_tab_reopens_the_vault() {
     )));
     assert!(app.vault_tab_active());
     assert_eq!(app.vault.screen, Screen::Locked);
+}
+
+#[test]
+fn vault_buttons_show_hover_and_press_feedback() {
+    let (mut app, _, _) = vault_app(false);
+    paint(&mut app);
+
+    let (x, y) = app
+        .vault
+        .hits
+        .iter()
+        .find_map(|(rect, hit)| {
+            matches!(hit, VaultHit::Action(VaultButton::Settings))
+                .then_some((rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+        })
+        .expect("设置按钮应可点击");
+    app.on_mouse_move(x, y);
+    assert_eq!(
+        app.vault.hovered,
+        Some(VaultHit::Action(VaultButton::Settings))
+    );
+    app.update_cursor_icon();
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+
+    let hit = VaultHit::Action(VaultButton::View(ViewMode::Credentials));
+    let (x, y) = app
+        .vault
+        .hits
+        .iter()
+        .find_map(|(rect, hit)| {
+            (*hit == VaultHit::Action(VaultButton::View(ViewMode::Credentials)))
+                .then_some((rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+        })
+        .expect("全部凭据段应可点击");
+    app.on_mouse_move(x, y);
+    assert_eq!(app.vault.hovered, Some(hit.clone()));
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(app.vault.view, ViewMode::Credentials);
+    assert_eq!(app.vault.pressed, Some(hit.clone()));
+    shoot_if_asked(&mut app, "vault-view-pressed-light");
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.vault.pressed, None);
+    assert_eq!(app.vault.hovered, Some(hit));
+
+    let (mut app, _, _) = vault_app(false);
+    paint(&mut app);
+    let (x, y) = app
+        .vault
+        .hits
+        .iter()
+        .find_map(|(rect, hit)| {
+            matches!(hit, VaultHit::Action(VaultButton::Settings))
+                .then_some((rect.x + rect.w / 2.0, rect.y + rect.h / 2.0))
+        })
+        .expect("设置按钮应可点击");
+    app.on_mouse_move(x, y);
+    shoot_if_asked(&mut app, "vault-hover-light");
+}
+
+fn vault_hit_rect(app: &App, wanted: &VaultHit) -> Rect {
+    app.vault
+        .hits
+        .iter()
+        .find_map(|(rect, hit)| (hit == wanted).then_some(*rect))
+        .unwrap_or_else(|| panic!("找不到命中区域：{wanted:?}"))
+}
+
+#[test]
+fn vault_close_button_and_target_dialog_fit_content() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewTarget)
+    )));
+    paint(&mut app);
+    let close = vault_hit_rect(&app, &VaultHit::Action(VaultButton::CloseDialog));
+    assert!(
+        close.w >= 36.0 && close.h >= 30.0,
+        "关闭按钮可用区域不应小于 36×30，当前为 {}×{}",
+        close.w,
+        close.h
+    );
+    let notes = vault_hit_rect(&app, &VaultHit::Focus(VaultField::TargetNotes));
+    let save = vault_hit_rect(&app, &VaultHit::Action(VaultButton::SaveTarget));
+    let gap = save.y - notes.bottom();
+    assert!(
+        (0.0..=40.0).contains(&gap),
+        "目标弹窗底部输入框与保存按钮之间不应留出大段空白，当前间距 {gap}"
+    );
+}
+
+#[test]
+fn vault_credential_and_password_dialogs_fit_content() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::NewCredential)
+    )));
+    paint(&mut app);
+    let links = app
+        .vault
+        .hits
+        .iter()
+        .filter_map(|(rect, hit)| matches!(hit, VaultHit::LinkToggle(_)).then_some(*rect))
+        .collect::<Vec<_>>();
+    let links_bottom = links
+        .iter()
+        .map(Rect::bottom)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let save = vault_hit_rect(&app, &VaultHit::Action(VaultButton::SaveCredential));
+    let gap = save.y - links_bottom;
+    assert!(
+        (0.0..=64.0).contains(&gap),
+        "凭据弹窗关联目标与保存按钮之间不应留出大段空白，当前间距 {gap}"
+    );
+
+    let (mut app, _, _) = vault_app(false);
+    app.vault.dialog = Some(crate::app::vault::VaultDialog::Password);
+    app.vault.dialog_scroll = 0.0;
+    paint(&mut app);
+    let confirm = vault_hit_rect(&app, &VaultHit::Focus(VaultField::ChangeConfirm));
+    let save = vault_hit_rect(&app, &VaultHit::Action(VaultButton::SavePassword));
+    let gap = save.y - confirm.bottom();
+    assert!(
+        (0.0..=64.0).contains(&gap),
+        "改密弹窗底部输入框与保存按钮之间不应留出大段空白（含一行提示），当前间距 {gap}"
+    );
+}
+
+#[test]
+fn vault_settings_live_in_winc_settings_and_route_actions() {
+    let (mut app, _, _) = vault_app(false);
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Settings)
+    )));
+    assert!(app.settings.open, "工具箱的“设置”应打开 Winc 设置");
+    assert_eq!(app.settings.selected.page(), SettingsPage::Vault);
+    assert!(app.vault.dialog.is_none(), "旧工具箱设置弹窗不应再出现");
+    let layout = app.settings_layout();
+    assert!(
+        layout
+            .row(Setting::Vault(VaultSetting::MasterPassword))
+            .is_some()
+    );
+    assert!(layout.row(Setting::Vault(VaultSetting::AutoLock)).is_some());
+
+    app.settings.selected = Setting::Vault(VaultSetting::MasterPassword);
+    app.settings_activate();
+    assert!(!app.settings.open);
+    assert!(matches!(
+        app.vault.dialog,
+        Some(crate::app::vault::VaultDialog::Password)
+    ));
+
+    app.open_settings_target(SettingsTarget::Page(SettingsPage::Vault));
+    app.settings.selected = Setting::Vault(VaultSetting::AutoLock);
+    app.settings_activate();
+    assert!(app.settings.open, "只读说明行不应触发动作或关闭设置");
+
+    let (mut app, _, _) = vault_app(false);
+    app.run_editor_request(crate::winc::EditorRequest::Vault(
+        VaultSetting::WindowsHello,
+    ));
+    assert!(matches!(
+        app.vault.dialog,
+        Some(crate::app::vault::VaultDialog::Confirm {
+            kind: crate::app::vault::ConfirmKind::EnableHello,
+            ..
+        })
+    ));
+    app.vault.dialog = None;
+    app.run_editor_request(crate::winc::EditorRequest::Vault(VaultSetting::RecoveryKey));
+    assert!(matches!(
+        app.vault.dialog,
+        Some(crate::app::vault::VaultDialog::Confirm {
+            kind: crate::app::vault::ConfirmKind::RotateRecovery,
+            ..
+        })
+    ));
 }

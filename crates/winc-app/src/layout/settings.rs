@@ -20,6 +20,7 @@ mod pages;
 mod parts;
 mod plugins;
 mod required;
+mod vault;
 pub(crate) use plugins::{
     CommunityAction, CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y,
     PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed, PluginKeyLine, PluginKeysListed,
@@ -37,6 +38,7 @@ pub use listed::*;
 pub use pages::*;
 pub use parts::*;
 pub(crate) use required::*;
+pub use vault::*;
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
 #[derive(Debug, Clone, PartialEq)]
@@ -549,6 +551,8 @@ pub enum Setting {
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。
     KeySearch,
+    /// 密码工具箱设置页中的一项。
+    Vault(VaultSetting),
 }
 
 impl Setting {

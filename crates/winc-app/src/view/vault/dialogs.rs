@@ -34,7 +34,6 @@ pub(super) fn draw_dialog(
             target_id.as_deref(),
         ),
         Some(VaultDialog::Password) => draw_password_dialog(app, frame, area, p, hits),
-        Some(VaultDialog::Settings) => draw_settings(app, frame, area, p, hits),
         Some(VaultDialog::Confirm {
             kind,
             title,
@@ -75,16 +74,28 @@ fn begin_dialog(
             inner,
         );
     }
-    let close = Rect::new(inner.right() - 28.0, inner.y - 2.0, 28.0, 26.0);
+    let close = Rect::new(inner.right() - 36.0, inner.y, 36.0, 30.0);
     button(
         app,
         frame,
         hits,
         close,
-        "×",
+        "",
         ButtonStyle::Ghost,
         true,
         Some(VaultHit::Action(VaultButton::CloseDialog)),
+        inner,
+    );
+    let ink = if app.vault.hovered.as_ref() == Some(&VaultHit::Action(VaultButton::CloseDialog)) {
+        p.text
+    } else {
+        p.text_muted
+    };
+    crate::icons::close(
+        frame,
+        (close.x + close.w / 2.0, close.y + close.h / 2.0),
+        9.0,
+        ink,
         inner,
     );
     let footer_y = inner.bottom() - 32.0;
@@ -162,26 +173,6 @@ fn dismiss_button(
     );
 }
 
-fn close_button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    hits: &mut Vec<(Rect, VaultHit)>,
-    chrome: &Chrome,
-) {
-    let done = Rect::new(chrome.inner.right() - 64.0, chrome.footer_y, 64.0, 30.0);
-    button(
-        app,
-        frame,
-        hits,
-        done,
-        t!("vault-done-button"),
-        ButtonStyle::Primary,
-        true,
-        Some(VaultHit::Action(VaultButton::CloseDialog)),
-        chrome.inner,
-    );
-}
-
 #[allow(clippy::too_many_arguments)]
 fn labeled_field(
     app: &mut App,
@@ -229,7 +220,7 @@ fn draw_target_dialog(
         area,
         p,
         560.0,
-        500.0,
+        396.0,
         title,
         t!("vault-target-dialog-subtitle"),
     );
@@ -365,18 +356,29 @@ fn draw_credential_dialog(
     } else {
         t!("vault-credential-dialog-new-title")
     };
-    let height = if app.vault.generator_open {
-        760.0
-    } else {
-        660.0
-    };
+    let count = app
+        .vault
+        .session
+        .as_ref()
+        .map_or(0, |session| session.data().targets.len());
+    let rows = count.div_ceil(2) as f32;
+    let width = 680.0_f32;
+    let hint_w = (width.min(area.w - 32.0) - 52.0).max(60.0);
+    let hint = t!("vault-links-hint");
+    let hint_h = wrapped_height(app, frame, hint, hint_w, 11.5);
+    let mut content = 108.0 + if app.vault.generator_open { 150.0 } else { 0.0 };
+    content += 72.0 + 64.0 + 108.0 + 4.0 + 24.0 + rows * 24.0 + 4.0;
+    if count == 0 {
+        content += 22.0;
+    }
+    let height = content + hint_h + 132.0;
     let chrome = begin_dialog(
         app,
         frame,
         hits,
         area,
         p,
-        680.0,
+        width,
         height,
         title,
         t!("vault-credential-dialog-subtitle"),
@@ -572,7 +574,6 @@ fn draw_credential_dialog(
         );
         y += 22.0;
     }
-    let hint = t!("vault-links-hint");
     let bottom = draw_wrapped(
         app,
         frame,
@@ -824,14 +825,19 @@ fn draw_password_dialog(
     p: &Palette,
     hits: &mut Vec<(Rect, VaultHit)>,
 ) {
+    let width = 540.0_f32;
+    let hint = t!("vault-change-master-hint");
+    let hint_w = (width.min(area.w - 32.0) - 52.0).max(60.0);
+    let hint_h = wrapped_height(app, frame, hint, hint_w, 12.0);
+    let height = 242.0 + hint_h;
     let chrome = begin_dialog(
         app,
         frame,
         hits,
         area,
         p,
-        540.0,
-        380.0,
+        width,
+        height,
         t!("vault-change-master"),
         t!("vault-change-master-subtitle"),
     );
@@ -875,7 +881,6 @@ fn draw_password_dialog(
         chrome.body,
         p,
     );
-    let hint = t!("vault-change-master-hint");
     let bottom = draw_wrapped(
         app,
         frame,
@@ -897,206 +902,6 @@ fn draw_password_dialog(
         VaultButton::SavePassword,
         ButtonStyle::Primary,
     );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn setting_row(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    hits: &mut Vec<(Rect, VaultHit)>,
-    x: f32,
-    y: f32,
-    w: f32,
-    title: &str,
-    desc: &str,
-    action: Option<(&str, VaultButton)>,
-    p: &Palette,
-    clip: Rect,
-) -> f32 {
-    let mut desc_w = w;
-    if let Some((label_text, hit)) = action {
-        let bw = frame.measure(Font::ui(12.5), label_text) + 24.0;
-        let rect = Rect::new(x + w - bw, y - 3.0, bw, 28.0);
-        button(
-            app,
-            frame,
-            hits,
-            rect,
-            label_text,
-            ButtonStyle::Secondary,
-            true,
-            Some(VaultHit::Action(hit)),
-            clip,
-        );
-        desc_w = (w - bw - 14.0).max(90.0);
-    }
-    vault_text(app, frame, x, y, title, 13.0, p.text, clip);
-    let bottom = draw_wrapped(
-        app,
-        frame,
-        x,
-        y + 25.0,
-        desc_w,
-        12.0,
-        desc,
-        p.text_muted,
-        clip,
-    );
-    let next = bottom + 8.0;
-    frame.rect(Rect::new(x, next, w, 1.0), p.border);
-    next + 8.0
-}
-
-fn draw_settings(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    p: &Palette,
-    hits: &mut Vec<(Rect, VaultHit)>,
-) {
-    let hello = app
-        .vault
-        .session
-        .as_ref()
-        .is_some_and(|session| session.vault().has_hello());
-    let chrome = begin_dialog(
-        app,
-        frame,
-        hits,
-        area,
-        p,
-        720.0,
-        600.0,
-        t!("vault-settings-title"),
-        t!("vault-settings-subtitle"),
-    );
-    let mut y = chrome.top;
-    y = setting_row(
-        app,
-        frame,
-        hits,
-        chrome.x,
-        y,
-        chrome.w,
-        t!("vault-label-master-password"),
-        t!("vault-settings-master-desc"),
-        Some((t!("vault-change-master-button"), VaultButton::ChangeMaster)),
-        p,
-        chrome.body,
-    );
-    y = setting_row(
-        app,
-        frame,
-        hits,
-        chrome.x,
-        y,
-        chrome.w,
-        t!("vault-settings-hello-title"),
-        t!("vault-settings-hello-desc"),
-        Some(if hello {
-            (t!("vault-hello-disable-button"), VaultButton::HelloDisable)
-        } else {
-            (t!("vault-hello-enable-button"), VaultButton::HelloEnable)
-        }),
-        p,
-        chrome.body,
-    );
-    y = setting_row(
-        app,
-        frame,
-        hits,
-        chrome.x,
-        y,
-        chrome.w,
-        t!("vault-label-recovery-key"),
-        t!("vault-settings-recovery-desc"),
-        Some((
-            t!("vault-rotate-recovery-button"),
-            VaultButton::RotateRecovery,
-        )),
-        p,
-        chrome.body,
-    );
-    y = setting_row(
-        app,
-        frame,
-        hits,
-        chrome.x,
-        y,
-        chrome.w,
-        t!("vault-setting-auto-lock"),
-        t!("vault-setting-auto-lock-desc"),
-        None,
-        p,
-        chrome.body,
-    );
-    y = setting_row(
-        app,
-        frame,
-        hits,
-        chrome.x,
-        y,
-        chrome.w,
-        t!("vault-setting-clipboard"),
-        t!("vault-setting-clipboard-desc"),
-        None,
-        p,
-        chrome.body,
-    );
-
-    vault_text(
-        app,
-        frame,
-        chrome.x,
-        y,
-        t!("vault-setting-encrypted-backup"),
-        13.0,
-        p.text,
-        chrome.body,
-    );
-    let restore_label = t!("vault-restore-button");
-    let backup_label = t!("vault-create-backup-button");
-    let restore_w = frame.measure(Font::ui(12.5), restore_label) + 24.0;
-    let backup_w = frame.measure(Font::ui(12.5), backup_label) + 24.0;
-    let restore = Rect::new(chrome.inner.right() - restore_w, y - 3.0, restore_w, 28.0);
-    let backup = Rect::new(restore.x - 6.0 - backup_w, y - 3.0, backup_w, 28.0);
-    button(
-        app,
-        frame,
-        hits,
-        backup,
-        backup_label,
-        ButtonStyle::Secondary,
-        true,
-        Some(VaultHit::Action(VaultButton::Backup)),
-        chrome.body,
-    );
-    button(
-        app,
-        frame,
-        hits,
-        restore,
-        restore_label,
-        ButtonStyle::Secondary,
-        true,
-        Some(VaultHit::Action(VaultButton::Restore)),
-        chrome.body,
-    );
-    let desc_w = (chrome.w - restore_w - backup_w - 20.0).max(90.0);
-    let bottom = draw_wrapped(
-        app,
-        frame,
-        chrome.x,
-        y + 25.0,
-        desc_w,
-        12.0,
-        t!("vault-settings-backup-desc"),
-        p.text_muted,
-        chrome.body,
-    );
-    y = bottom + 12.0;
-    finish_dialog(app, &chrome, y);
-    close_button(app, frame, hits, &chrome);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1152,7 +957,9 @@ fn draw_confirm_dialog(
     );
     finish_dialog(app, &chrome, bottom + 2.0);
     let style = match kind {
-        ConfirmKind::DeleteTarget(_) | ConfirmKind::DeleteCredential(_) => ButtonStyle::Danger,
+        ConfirmKind::DeleteTarget(_) | ConfirmKind::DeleteCredential(_) => {
+            ButtonStyle::DangerStrong
+        }
         _ => ButtonStyle::Primary,
     };
     dismiss_button(

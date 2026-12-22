@@ -166,7 +166,7 @@ impl SettingsLayout {
             SettingControl::Product => (ProductParts::new(row.row).version.contains(x, y))
                 .then_some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),
-            SettingControl::Search | SettingControl::Preview => None,
+            SettingControl::Search | SettingControl::Preview | SettingControl::Info => None,
         }
     }
 }

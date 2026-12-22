@@ -45,6 +45,8 @@ pub enum EditorRequest {
     Changelog(String, Arc<str>),
     /// 运行插件命令：命令的完整标识。
     RunPluginCommand(String),
+    /// 执行密码工具箱设置项。
+    Vault(crate::layout::VaultSetting),
 }
 
 impl Winc {

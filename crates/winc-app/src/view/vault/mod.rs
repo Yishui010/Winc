@@ -148,6 +148,7 @@ pub(super) enum ButtonStyle {
     Secondary,
     Ghost,
     Danger,
+    DangerStrong,
 }
 
 /// 绘制一枚按钮；`clip` 之外不画。禁用时不记录点击。
@@ -163,41 +164,77 @@ pub(super) fn button(
     hit: Option<VaultHit>,
     clip: Rect,
 ) {
-    let p_owned = app.palette.clone();
-    let p = &*p_owned;
-    let (fill, ink) = if !enabled {
-        (p.group_bg, p.text_dim)
-    } else {
-        match style {
-            ButtonStyle::Primary => (p.accent_fill, p.text_on_accent),
-            ButtonStyle::Danger => (p.group_bg, p.error),
-            ButtonStyle::Secondary => (p.group_bg, p.text),
-            ButtonStyle::Ghost => (p.group_bg, p.accent),
-        }
-    };
     if rect.intersect(clip).w <= 0.0 || rect.intersect(clip).h <= 0.0 {
         return;
     }
-    if style != ButtonStyle::Ghost {
-        frame.rect_clipped(
+    let p_owned = app.palette.clone();
+    let p = &*p_owned;
+    let hovered = enabled
+        && hit
+            .as_ref()
+            .is_some_and(|hit| app.vault.hovered.as_ref() == Some(hit));
+    let pressed = enabled
+        && hit
+            .as_ref()
+            .is_some_and(|hit| app.vault.pressed.as_ref() == Some(hit));
+    frame.within(clip, |frame| match style {
+        ButtonStyle::Primary => draw_action_button_state(
+            app,
+            frame,
             rect,
-            6.0,
-            if enabled && style == ButtonStyle::Primary {
-                p.accent_fill
-            } else {
-                p.border
-            },
-            clip,
-        );
-        let inner = rect.inset(1.0, 1.0);
-        frame.rect_clipped(inner, 5.0, fill, clip);
-    }
-    let size = 12.5;
-    let width = frame.measure(Font::ui(size), text);
-    let x = rect.x + ((rect.w - width) / 2.0).max(0.0);
-    label(frame, app, size, (x, rect), text, ink, rect.intersect(clip));
+            text,
+            ButtonRole::Primary,
+            enabled,
+            hovered,
+            pressed,
+        ),
+        ButtonStyle::Secondary => draw_action_button_state(
+            app,
+            frame,
+            rect,
+            text,
+            ButtonRole::Normal,
+            enabled,
+            hovered,
+            pressed,
+        ),
+        ButtonStyle::Danger => draw_action_button_state(
+            app,
+            frame,
+            rect,
+            text,
+            ButtonRole::Destructive,
+            enabled,
+            hovered,
+            pressed,
+        ),
+        ButtonStyle::DangerStrong => draw_action_button_state(
+            app,
+            frame,
+            rect,
+            text,
+            ButtonRole::PrimaryDestructive,
+            enabled,
+            hovered,
+            pressed,
+        ),
+        ButtonStyle::Ghost => {
+            if enabled && (hovered || pressed) {
+                let fill = if pressed {
+                    p.selected_inactive
+                } else {
+                    p.hover
+                };
+                frame.rounded(rect, 6.0, fill);
+            }
+            let ink = if enabled { p.accent } else { p.text_dim };
+            let width = frame.measure(Font::ui(app.fonts.ui), text);
+            let x = (rect.x + (rect.w - width) / 2.0).round();
+            ui_text(frame, app, x, rect, text, ink, rect);
+        }
+    });
     if enabled && let Some(hit) = hit {
-        hits.push((rect, hit));
+        hits.push((rect.intersect(clip), hit));
     }
 }
 

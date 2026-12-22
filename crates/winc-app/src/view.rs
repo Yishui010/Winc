@@ -962,18 +962,40 @@ fn draw_action_button(
     enabled: bool,
     hovered: bool,
 ) {
+    draw_action_button_state(app, frame, rect, text, role, enabled, hovered, false);
+}
+
+/// 绘制带按下反馈的按钮；其余规则同 [`draw_action_button`]。
+#[allow(clippy::too_many_arguments)]
+fn draw_action_button_state(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    role: ButtonRole,
+    enabled: bool,
+    hovered: bool,
+    pressed: bool,
+) {
     let p = &*app.palette;
     let hovered = enabled && hovered;
-    let (fill, color) = match (role, enabled, hovered) {
-        (_, false, _) => (p.hover, p.text_dim),
-        (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
-        (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (ButtonRole::PrimaryDestructive, true, false) => (p.error, p.text_on_accent),
-        (ButtonRole::PrimaryDestructive, true, true) => (p.error.alpha(0.85), p.text_on_accent),
-        (ButtonRole::Normal, true, false) => (p.hover, p.text),
-        (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
-        (ButtonRole::Destructive, true, false) => (p.hover, p.error),
-        (ButtonRole::Destructive, true, true) => (p.selected_inactive, p.error),
+    let pressed = enabled && pressed;
+    let (fill, color) = match (role, enabled, pressed, hovered) {
+        (_, false, _, _) => (p.hover, p.text_dim),
+        (ButtonRole::Primary, true, true, _) => (p.accent_fill.alpha(0.72), p.text_on_accent),
+        (ButtonRole::Primary, true, false, false) => (p.accent_fill, p.text_on_accent),
+        (ButtonRole::Primary, true, false, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, true, _) => (p.error.alpha(0.72), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, false, false) => (p.error, p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, false, true) => {
+            (p.error.alpha(0.85), p.text_on_accent)
+        }
+        (ButtonRole::Normal, true, true, _) => (p.selected, p.text),
+        (ButtonRole::Normal, true, false, false) => (p.hover, p.text),
+        (ButtonRole::Normal, true, false, true) => (p.selected_inactive, p.text),
+        (ButtonRole::Destructive, true, true, _) => (p.selected, p.error),
+        (ButtonRole::Destructive, true, false, false) => (p.hover, p.error),
+        (ButtonRole::Destructive, true, false, true) => (p.selected_inactive, p.error),
     };
     frame.rounded(rect, RADIUS_ROW, fill);
     let w = frame.measure(Font::ui(app.fonts.ui), text);

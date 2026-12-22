@@ -343,6 +343,7 @@ impl Setting {
             | Setting::ImportSettings
             | Setting::GitTrustedRepo(_)
             | Setting::GitClearTrustedRepos => SettingControl::Button,
+            Setting::Vault(vault) => vault.control(),
         }
     }
 }
@@ -381,6 +382,8 @@ pub enum SettingControl {
     Button,
     /// 插件多选设置的一列勾选框，在名称右边，每个选项一行。
     Checks,
+    /// 没有控件的只读说明（自动锁定、剪贴板策略）。
+    Info,
 }
 
 /// 布局中要量宽度的文字，决定测量所用的字号。
@@ -468,6 +471,8 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         // 整行都可点击。
         SettingControl::Action | SettingControl::Search => return row,
+        // 只读说明没有控件，把整行宽度留给说明文字。
+        SettingControl::Info => (0.0, SETTINGS_CONTROL_H),
         // 与「外观」页同一组的模式分段控件同宽。
         SettingControl::Font => (segmented_width(), SETTINGS_CONTROL_H),
         SettingControl::Choice if setting == Setting::Language => {

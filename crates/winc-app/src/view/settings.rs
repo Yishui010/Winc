@@ -245,6 +245,7 @@ fn draw_nav_row(
     match page {
         SettingsPage::General => icons::sliders(frame, icon, p.text, layout.nav),
         SettingsPage::Appearance => icons::appearance(frame, icon, p.text, layout.nav),
+        SettingsPage::Vault => icons::lock(frame, icon, p.text, layout.nav),
         SettingsPage::Editor => icons::code(frame, icon, p.text, layout.nav),
         SettingsPage::Files => icons::files(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Markdown => icons::markdown(frame, icon, p.text, layout.nav),
@@ -606,7 +607,10 @@ fn draw_row(
             None
         }
         SettingControl::Action if editing => draw_field(app, frame, row, clip),
-        SettingControl::Action | SettingControl::Search | SettingControl::Checks => None,
+        SettingControl::Action
+        | SettingControl::Search
+        | SettingControl::Checks
+        | SettingControl::Info => None,
         SettingControl::Link => {
             draw_link(app, frame, row, clip);
             None
@@ -651,6 +655,18 @@ fn draw_row(
                 frame,
                 row.control,
                 label,
+                ButtonRole::Normal,
+                true,
+                hovered,
+            );
+            None
+        }
+        SettingControl::Button if let Setting::Vault(vault) = row.setting => {
+            draw_action_button(
+                app,
+                frame,
+                row.control,
+                vault.button_label(),
                 ButtonRole::Normal,
                 true,
                 hovered,

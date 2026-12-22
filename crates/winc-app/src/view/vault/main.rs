@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::app::vault::{VaultButton, VaultField, VaultHit, ViewMode};
+use crate::theme::RADIUS_ROW;
+use crate::view::controls::segment_track;
 use winc_i18n::t;
 
 /// 绘制已解锁的工作台；`hits` 为空时只画背景（模态对话框后方）。
@@ -129,8 +131,14 @@ fn draw_search_row(
 ) {
     let gap = 8.0;
     let action_w = 94.0;
-    let switch_w = 62.0;
-    let search_w = (w - action_w - switch_w * 2.0 - gap * 3.0).max(140.0);
+    let targets_label = t!("vault-view-targets");
+    let credentials_label = t!("vault-view-credentials");
+    let mut label_w = |label: &str| frame.measure(Font::ui(12.5), label) + 20.0;
+    let seg_w = 56.0f32
+        .max(label_w(targets_label))
+        .max(label_w(credentials_label));
+    let switch_w = seg_w * 2.0 + 6.0;
+    let search_w = (w - action_w - switch_w - gap * 3.0).max(140.0);
     let search = Rect::new(x, y, search_w, 34.0);
     field_box(
         app,
@@ -141,38 +149,15 @@ fn draw_search_row(
         t!("vault-search-placeholder"),
         clip,
     );
-    let mut vx = x + search_w + gap;
-    let target_style = if app.vault.view == ViewMode::Targets {
-        ButtonStyle::Primary
-    } else {
-        ButtonStyle::Secondary
-    };
-    button(
+    draw_view_switch(
         app,
         frame,
         hits,
-        Rect::new(vx, y, switch_w, 34.0),
-        t!("vault-view-targets"),
-        target_style,
-        true,
-        Some(VaultHit::Action(VaultButton::View(ViewMode::Targets))),
-        clip,
-    );
-    vx += switch_w + gap;
-    let credential_style = if app.vault.view == ViewMode::Credentials {
-        ButtonStyle::Primary
-    } else {
-        ButtonStyle::Secondary
-    };
-    button(
-        app,
-        frame,
-        hits,
-        Rect::new(vx, y, switch_w, 34.0),
-        t!("vault-view-credentials"),
-        credential_style,
-        true,
-        Some(VaultHit::Action(VaultButton::View(ViewMode::Credentials))),
+        Rect::new(x + search_w + gap, y, switch_w, 34.0),
+        seg_w,
+        targets_label,
+        credentials_label,
+        p,
         clip,
     );
     let (create_label, create_hit) = if app.vault.view == ViewMode::Targets {
@@ -195,7 +180,57 @@ fn draw_search_row(
         Some(VaultHit::Action(create_hit)),
         clip,
     );
-    let _ = p;
+}
+
+/// 系统分段控件样式的「按目标 / 全部凭据」切换。
+#[allow(clippy::too_many_arguments)]
+fn draw_view_switch(
+    app: &App,
+    frame: &mut Frame<'_>,
+    hits: &mut Vec<(Rect, VaultHit)>,
+    track: Rect,
+    seg_w: f32,
+    targets: &str,
+    credentials: &str,
+    p: &Palette,
+    clip: Rect,
+) {
+    const INSET: f32 = 2.0;
+    let h = track.h - INSET * 2.0;
+    let targets_rect = Rect::new(track.x + INSET, track.y + INSET, seg_w, h);
+    let credentials_rect = Rect::new(targets_rect.right() + 2.0, track.y + INSET, seg_w, h);
+    let active = if app.vault.view == ViewMode::Targets {
+        targets_rect
+    } else {
+        credentials_rect
+    };
+    segment_track(frame, p, track, p.editor_bg, Some(active), clip);
+    for (rect, mode, text) in [
+        (targets_rect, ViewMode::Targets, targets),
+        (credentials_rect, ViewMode::Credentials, credentials),
+    ] {
+        let hit = VaultHit::Action(VaultButton::View(mode));
+        let selected = app.vault.view == mode;
+        let hovered = app.vault.hovered.as_ref() == Some(&hit);
+        let pressed = app.vault.pressed.as_ref() == Some(&hit);
+        if !selected && (hovered || pressed) {
+            let fill = if pressed {
+                p.selected_inactive
+            } else {
+                p.hover
+            };
+            frame.rect_clipped(rect, RADIUS_ROW, fill, clip);
+        }
+        let ink = if selected || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let text_w = frame.measure(Font::ui(12.5), text);
+        let text_x = (rect.x + (rect.w - text_w) / 2.0).round();
+        let _ = label(frame, app, 12.5, (text_x, rect), text, ink, clip);
+        hits.push((rect.intersect(clip), hit));
+    }
 }
 
 /// 环境、平台、标签三个循环筛选器，以及已启用的清除入口。

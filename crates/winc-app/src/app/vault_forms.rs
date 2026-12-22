@@ -267,27 +267,18 @@ impl App {
             return;
         }
         self.vault.error = None;
-        self.vault.dialog = Some(VaultDialog::Settings);
         self.vault.focus = None;
         self.vault.touch();
-        self.set_focus(Focus::Vault);
-        self.request_redraw();
+        self.open_settings_target(crate::winc::SettingsTarget::Page(
+            crate::layout::SettingsPage::Vault,
+        ));
     }
 
     pub(super) fn vault_close_dialog(&mut self) {
         if matches!(self.vault.dialog, Some(VaultDialog::Credential { .. })) {
             self.vault_clear_credential_fields();
         }
-        let back = matches!(
-            self.vault.dialog,
-            Some(VaultDialog::Confirm {
-                kind: ConfirmKind::RotateRecovery
-                    | ConfirmKind::EnableHello
-                    | ConfirmKind::DisableHello,
-                ..
-            })
-        );
-        self.vault.dialog = back.then_some(VaultDialog::Settings);
+        self.vault.dialog = None;
         self.vault.error = None;
         self.vault.generator_open = false;
         self.vault.generated = None;
@@ -1038,12 +1029,11 @@ impl App {
                 }
             }
             Err(error) => {
-                self.vault.dialog = Some(VaultDialog::Settings);
-                self.vault.error = Some(t!(
+                self.vault.dialog = None;
+                self.vault_toast(t!(
                     "vault-recovery-rotate-failed",
                     error = error.to_string()
                 ));
-                self.request_redraw();
             }
         }
         self.set_focus(Focus::Vault);
@@ -1054,21 +1044,17 @@ impl App {
             Some(session) => super::vault_hello::enable(session),
             None => Err(t!("vault-vault-locked").to_owned()),
         };
-        self.vault.dialog = Some(VaultDialog::Settings);
+        self.vault.dialog = None;
         match result {
             Ok(()) => {
                 if self.vault_persist() {
                     self.vault.error = None;
                     self.vault_toast(t!("vault-hello-enabled-toast"));
                 } else {
-                    self.vault.error = Some(t!("vault-hello-enable-write-failed").into());
-                    self.request_redraw();
+                    self.vault_toast(t!("vault-hello-enable-write-failed"));
                 }
             }
-            Err(message) => {
-                self.vault.error = Some(message);
-                self.request_redraw();
-            }
+            Err(message) => self.vault_toast(message),
         }
         self.vault.touch();
         self.set_focus(Focus::Vault);
@@ -1080,14 +1066,13 @@ impl App {
         };
         super::vault_hello::disable(session);
         let saved = self.vault_persist();
-        self.vault.dialog = Some(VaultDialog::Settings);
+        self.vault.dialog = None;
         self.vault.error = None;
         self.vault.touch();
         if saved {
             self.vault_toast(t!("vault-hello-disabled-toast"));
         } else {
-            self.vault.error = Some(t!("vault-hello-disable-write-failed").into());
-            self.request_redraw();
+            self.vault_toast(t!("vault-hello-disable-write-failed"));
         }
         self.set_focus(Focus::Vault);
     }

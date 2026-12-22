@@ -206,6 +206,7 @@ impl Setting {
             Setting::TerminalApplicationPriority => {
                 Some(t!("settings-terminal-application-priority-desc"))
             }
+            Setting::Vault(vault) => Some(vault.description()),
             _ => None,
         };
         text.map(Cow::Borrowed)

@@ -51,6 +51,9 @@ impl App {
             return;
         }
         if button == MouseButton::Left {
+            self.vault_pointer_up();
+        }
+        if button == MouseButton::Left {
             self.release_button();
         }
         if button == MouseButton::Left && self.release_settings_plugin_button() {
