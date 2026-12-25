@@ -977,6 +977,7 @@ impl App {
             UserEvent::ImageReady => self.poll_images(),
             // 帧由定时处理统一接收，暂停期间无需重绘。
             UserEvent::GifReady => {}
+            UserEvent::VaultHello(finished) => self.vault_hello_finished(*finished),
             UserEvent::Terminal => self.poll_terminal(),
         }
     }

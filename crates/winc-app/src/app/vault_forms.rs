@@ -4,7 +4,7 @@ use winc_i18n::t;
 use winc_vault::{Credential, KdfParams, Target, Vault, VaultData, VaultSession, validate_totp};
 
 use super::vault::*;
-use super::{App, Focus};
+use super::{App, Focus, UserEvent};
 
 impl App {
     fn vault_auth_error(&mut self, message: impl Into<String>) {
@@ -14,6 +14,7 @@ impl App {
 
     fn vault_unlocked(&mut self, session: VaultSession) {
         self.vault.session = Some(session);
+        self.vault.pending_hello = None;
         self.vault.screen = Screen::Main;
         self.vault.error = None;
         self.vault.focus = None;
@@ -54,15 +55,44 @@ impl App {
     }
 
     pub(super) fn vault_unlock_hello(&mut self) {
-        self.vault.error = None;
         let Some(vault) = self.vault.vault.clone() else {
+            self.vault.error = None;
             self.vault_auth_error(t!("vault-not-created"));
             return;
         };
-        match super::vault_hello::open(&vault) {
-            Ok(session) => self.vault_unlocked(session),
-            Err(message) => self.vault_auth_error(message),
+        if self.vault.pending_hello.is_some() {
+            return;
         }
+        if let Err(message) = super::vault_hello::ready(HelloKind::Unlock) {
+            self.vault.error = None;
+            self.vault_auth_error(message);
+            return;
+        }
+        self.vault.error = None;
+        self.vault_start_hello(
+            HelloKind::Unlock,
+            super::vault_hello::Job::Unlock(Box::new(vault)),
+        );
+        self.set_focus(Focus::Vault);
+        self.request_redraw();
+    }
+
+    fn vault_start_hello(&mut self, kind: HelloKind, job: super::vault_hello::Job) {
+        let ticket = self.vault.next_hello_ticket;
+        self.vault.next_hello_ticket = ticket.wrapping_add(1);
+        self.vault.pending_hello = Some(PendingHello { ticket, kind });
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        super::vault_hello::prompt(move |verified| {
+            let proxy = proxy.clone();
+            winc_editor::background::spawn_blocking(move || {
+                let result = super::vault_hello::finish(job, verified);
+                let _ = proxy.send_event(UserEvent::VaultHello(Box::new(
+                    super::vault_hello::Finished { ticket, result },
+                )));
+            });
+        });
     }
 
     pub(super) fn vault_show_setup(&mut self) {
@@ -71,6 +101,7 @@ impl App {
             return;
         }
         self.vault.screen = Screen::Setup;
+        self.vault.pending_hello = None;
         self.vault.error = None;
         self.vault.ack = false;
         self.vault_clear(&[VaultField::SetupPassword, VaultField::SetupConfirm]);
@@ -80,6 +111,7 @@ impl App {
 
     pub(super) fn vault_show_reset(&mut self) {
         self.vault.screen = Screen::Reset;
+        self.vault.pending_hello = None;
         self.vault.error = None;
         self.vault.ack = false;
         self.vault_clear(&[
@@ -93,6 +125,7 @@ impl App {
 
     pub(super) fn vault_back_to_lock(&mut self) {
         self.vault.screen = Screen::Locked;
+        self.vault.pending_hello = None;
         self.vault.error = None;
         self.vault_clear(&[
             VaultField::UnlockPassword,
@@ -1040,24 +1073,93 @@ impl App {
     }
 
     fn vault_confirm_enable_hello(&mut self) {
-        let result = match self.vault.session.as_mut() {
-            Some(session) => super::vault_hello::enable(session),
-            None => Err(t!("vault-vault-locked").to_owned()),
-        };
         self.vault.dialog = None;
-        match result {
-            Ok(()) => {
-                if self.vault_persist() {
-                    self.vault.error = None;
-                    self.vault_toast(t!("vault-hello-enabled-toast"));
-                } else {
-                    self.vault_toast(t!("vault-hello-enable-write-failed"));
-                }
+        if self.vault.session.is_none() {
+            self.vault_toast(t!("vault-vault-locked"));
+            self.vault.touch();
+            self.set_focus(Focus::Vault);
+            return;
+        }
+        if self.vault.pending_hello.is_some() {
+            return;
+        }
+        if let Err(message) = super::vault_hello::ready(HelloKind::Enable) {
+            self.vault_toast(message);
+            self.vault.touch();
+            self.set_focus(Focus::Vault);
+            return;
+        }
+        self.vault.error = None;
+        self.vault_start_hello(HelloKind::Enable, super::vault_hello::Job::Enable);
+        self.vault.touch();
+        self.set_focus(Focus::Vault);
+        self.request_redraw();
+    }
+
+    pub(super) fn vault_hello_finished(&mut self, finished: super::vault_hello::Finished) {
+        if self
+            .vault
+            .pending_hello
+            .as_ref()
+            .map(|pending| pending.ticket)
+            != Some(finished.ticket)
+        {
+            return;
+        }
+        let Some(pending) = self.vault.pending_hello.take() else {
+            return;
+        };
+        match (pending.kind, finished.result) {
+            (HelloKind::Enable, Ok(super::vault_hello::Completed::Enabled(secret))) => {
+                self.vault_apply_hello_enabled(&secret);
             }
-            Err(message) => self.vault_toast(message),
+            (HelloKind::Unlock, Ok(super::vault_hello::Completed::Unlocked(session))) => {
+                self.vault_unlocked(*session);
+            }
+            (HelloKind::Enable, Err(message)) => {
+                self.vault_toast(message);
+                self.vault.touch();
+                self.set_focus(Focus::Vault);
+            }
+            (HelloKind::Unlock, Err(message)) => self.vault_auth_error(message),
+            _ => self.request_redraw(),
+        }
+    }
+
+    fn vault_apply_hello_enabled(&mut self, secret: &str) {
+        if self.vault.session.is_none() {
+            self.vault_toast(t!("vault-vault-locked"));
+            self.vault.touch();
+            self.set_focus(Focus::Vault);
+            return;
+        }
+        if let Err(message) = super::vault_hello::save_enable_secret(secret) {
+            self.vault_toast(message);
+            self.vault.touch();
+            self.set_focus(Focus::Vault);
+            return;
+        }
+        let enabled = self
+            .vault
+            .session
+            .as_mut()
+            .is_some_and(|session| session.enable_hello(secret.as_bytes()).is_ok());
+        if !enabled {
+            super::vault_hello::forget_enable_secret();
+            self.vault_toast(t!("vault-hello-enable-failed"));
+        } else if self.vault_persist() {
+            self.vault.error = None;
+            self.vault_toast(t!("vault-hello-enabled-toast"));
+        } else {
+            if let Some(session) = self.vault.session.as_mut() {
+                session.disable_hello();
+            }
+            super::vault_hello::forget_enable_secret();
+            self.vault_toast(t!("vault-hello-enable-write-failed"));
         }
         self.vault.touch();
         self.set_focus(Focus::Vault);
+        self.request_redraw();
     }
 
     fn vault_confirm_disable_hello(&mut self) {

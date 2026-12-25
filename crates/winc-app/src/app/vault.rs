@@ -198,6 +198,19 @@ pub(crate) enum VaultHit {
     DeleteCredential(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HelloKind {
+    Enable,
+    Unlock,
+}
+
+/// 正在等待 Windows 系统确认的操作；完成事件按票据与此对应。
+#[derive(Debug)]
+pub(crate) struct PendingHello {
+    pub(crate) ticket: u64,
+    pub(crate) kind: HelloKind,
+}
+
 /// 密码工具箱在 `App` 内的全部界面状态；明文只在已解锁会话存在期间保留。
 pub(crate) struct VaultState {
     /// 磁盘上的加密信封；未创建时为空。
@@ -261,6 +274,10 @@ pub(crate) struct VaultState {
     pub dialog_scroll: f32,
     pub dialog_content_h: f32,
     pub dialog_viewport: Option<Rect>,
+    /// 等待 Windows Hello 系统确认及后台完成的操作。
+    pub pending_hello: Option<PendingHello>,
+    /// 下一次 Windows Hello 操作的票据。
+    pub next_hello_ticket: u64,
 }
 
 impl VaultState {
@@ -324,6 +341,8 @@ impl VaultState {
             dialog_scroll: 0.0,
             dialog_content_h: 0.0,
             dialog_viewport: None,
+            pending_hello: None,
+            next_hello_ticket: 0,
         }
     }
 
@@ -580,6 +599,7 @@ impl App {
             self.set_clipboard(String::new(), false);
         }
         self.vault.session = None;
+        self.vault.pending_hello = None;
         self.vault.screen = Screen::Locked;
         self.vault.dialog = None;
         self.vault.focus = None;

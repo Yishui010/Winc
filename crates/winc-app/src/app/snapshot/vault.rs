@@ -16,6 +16,12 @@ fn kdf() -> KdfParams {
     }
 }
 
+static HELLO_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn reset_hello_credentials() {
+    crate::credentials::forget_vault_hello_secret();
+}
+
 /// 两个目标、两个凭据，覆盖共享凭据、标签、TOTP 和只作文本记录的私钥路径。
 fn demo_data() -> (VaultData, String, String) {
     let mut data = VaultData::new();
@@ -810,4 +816,174 @@ fn vault_settings_live_in_winc_settings_and_route_actions() {
             ..
         })
     ));
+}
+
+#[test]
+fn vault_hello_enable_waits_for_verification() {
+    let (mut app, _, _) = vault_app(false);
+    app.run_editor_request(crate::winc::EditorRequest::Vault(
+        VaultSetting::WindowsHello,
+    ));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    assert!(app.vault.dialog.is_none(), "确认后应立即关闭开启对话框");
+    assert!(
+        app.vault.toast.is_none(),
+        "点击继续只应发起系统验证，不能在界面线程上同步等待并直接报告失败"
+    );
+}
+
+#[test]
+fn vault_hello_enable_applies_verified_result_and_persists() {
+    let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    reset_hello_credentials();
+    let path = temp_vault_path("hello-enable-ok");
+    let (mut app, _, _) = vault_app(false);
+    app.vault.path = Some(path.clone());
+    app.run_editor_request(crate::winc::EditorRequest::Vault(
+        VaultSetting::WindowsHello,
+    ));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    let ticket = app.vault.pending_hello.as_ref().unwrap().ticket;
+    let result = crate::app::vault_hello::finish(crate::app::vault_hello::Job::Enable, true);
+    app.handle_event(crate::app::UserEvent::VaultHello(Box::new(
+        crate::app::vault_hello::Finished { ticket, result },
+    )));
+
+    assert!(app.vault.pending_hello.is_none());
+    assert!(app.vault.session.as_ref().unwrap().vault().has_hello());
+    let secret = crate::credentials::find_vault_hello_secret().expect("验证通过后应保存解锁材料");
+    let text = std::fs::read_to_string(&path).expect("应写入密码库文件");
+    let vault = Vault::from_json(&text).expect("加密信封可解析");
+    assert!(vault.has_hello(), "启用状态应随密码库落盘");
+    let reopened = vault
+        .open_with_hello(secret.as_bytes())
+        .expect("保存的解锁材料应可重新打开密码库");
+    assert_eq!(reopened.data().targets.len(), 2);
+    reset_hello_credentials();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn vault_hello_enable_cancel_keeps_hello_disabled() {
+    let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    reset_hello_credentials();
+    let (mut app, _, _) = vault_app(false);
+    app.run_editor_request(crate::winc::EditorRequest::Vault(
+        VaultSetting::WindowsHello,
+    ));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    let ticket = app.vault.pending_hello.as_ref().unwrap().ticket;
+    let result = crate::app::vault_hello::finish(crate::app::vault_hello::Job::Enable, false);
+    app.handle_event(crate::app::UserEvent::VaultHello(Box::new(
+        crate::app::vault_hello::Finished { ticket, result },
+    )));
+
+    assert!(app.vault.pending_hello.is_none());
+    assert!(!app.vault.session.as_ref().unwrap().vault().has_hello());
+    assert!(crate::credentials::find_vault_hello_secret().is_none());
+    assert!(app.vault.toast.is_some(), "取消失败应反馈给用户");
+}
+
+#[test]
+fn vault_hello_unlock_waits_and_opens_session_from_verified_result() {
+    let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    reset_hello_credentials();
+    let path = temp_vault_path("hello-unlock-ok");
+    let secret = "0123456789abcdef0123456789abcdef";
+    let (mut app, _, _) = vault_app(false);
+    app.vault.path = Some(path.clone());
+    app.vault
+        .session
+        .as_mut()
+        .unwrap()
+        .enable_hello(secret.as_bytes())
+        .unwrap();
+    assert!(app.vault_persist());
+    assert!(crate::credentials::save_vault_hello_secret(secret));
+    app.lock_vault("");
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::UnlockHello)
+    )));
+    assert!(app.vault.pending_hello.is_some());
+    assert!(app.vault.session.is_none(), "等待系统验证时仍应保持锁定");
+    let ticket = app.vault.pending_hello.as_ref().unwrap().ticket;
+    let job = crate::app::vault_hello::Job::Unlock(Box::new(app.vault.vault.clone().unwrap()));
+    let result = crate::app::vault_hello::finish(job, true);
+    app.handle_event(crate::app::UserEvent::VaultHello(Box::new(
+        crate::app::vault_hello::Finished { ticket, result },
+    )));
+
+    assert!(app.vault.pending_hello.is_none());
+    assert_eq!(app.vault.screen, Screen::Main);
+    assert_eq!(app.vault.session.as_ref().unwrap().data().targets.len(), 2);
+    reset_hello_credentials();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn vault_hello_enable_cleans_up_when_vault_cannot_be_persisted() {
+    let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    reset_hello_credentials();
+    let dir = temp_vault_path("hello-enable-fail");
+    let blocked = dir.with_file_name("not-a-directory");
+    std::fs::write(&blocked, "x").unwrap();
+    let (mut app, _, _) = vault_app(false);
+    app.vault.path = Some(blocked.join("vault.json"));
+    app.run_editor_request(crate::winc::EditorRequest::Vault(
+        VaultSetting::WindowsHello,
+    ));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    let ticket = app.vault.pending_hello.as_ref().unwrap().ticket;
+    let result = crate::app::vault_hello::finish(crate::app::vault_hello::Job::Enable, true);
+    app.handle_event(crate::app::UserEvent::VaultHello(Box::new(
+        crate::app::vault_hello::Finished { ticket, result },
+    )));
+
+    assert!(app.vault.pending_hello.is_none());
+    assert!(!app.vault.session.as_ref().unwrap().vault().has_hello());
+    assert!(
+        crate::credentials::find_vault_hello_secret().is_none(),
+        "密码库没有保存启用状态时不能留下系统解锁材料"
+    );
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+#[test]
+fn vault_hello_stale_enable_result_is_ignored() {
+    let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    reset_hello_credentials();
+    let (mut app, _, _) = vault_app(false);
+    app.run_editor_request(crate::winc::EditorRequest::Vault(
+        VaultSetting::WindowsHello,
+    ));
+    assert!(click_hit(&mut app, |hit| matches!(
+        hit,
+        VaultHit::Action(VaultButton::Confirm)
+    )));
+    let ticket = app.vault.pending_hello.as_ref().unwrap().ticket;
+    app.lock_vault("");
+    let result = crate::app::vault_hello::finish(crate::app::vault_hello::Job::Enable, true);
+    app.handle_event(crate::app::UserEvent::VaultHello(Box::new(
+        crate::app::vault_hello::Finished { ticket, result },
+    )));
+
+    assert_eq!(app.vault.screen, Screen::Locked);
+    assert!(app.vault.session.is_none());
+    assert!(
+        crate::credentials::find_vault_hello_secret().is_none(),
+        "锁定后到达的旧结果不能写入解锁材料"
+    );
 }

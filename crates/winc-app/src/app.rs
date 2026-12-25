@@ -33,7 +33,7 @@ pub(crate) mod tickets;
 pub(crate) mod vault;
 mod vault_actions;
 pub(crate) mod vault_forms;
-mod vault_hello;
+pub(crate) mod vault_hello;
 pub(crate) mod vim;
 pub(crate) mod workspace;
 
@@ -558,6 +558,8 @@ pub enum UserEvent {
     RelatedFound,
     /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
     ReplaceAllConfirmed(usize),
+    /// Windows Hello 的系统确认及后续解锁材料操作已完成。
+    VaultHello(Box<vault_hello::Finished>),
 }
 
 /// 键盘焦点所在的区域。
