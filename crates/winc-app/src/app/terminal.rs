@@ -11,6 +11,7 @@ mod blocks;
 mod cursor;
 mod docks;
 mod editor;
+mod external;
 mod find;
 pub(crate) mod groups;
 mod helper;
@@ -250,6 +251,9 @@ pub(crate) struct TerminalPanel {
     want_names: Vec<String>,
     /// `want` 里各标签的 shell，和 `want` 一一对应；`None` 或数量不足的部分用默认 shell。
     pub want_shells: Vec<Option<String>>,
+    /// `want` 里各标签建好以后是否把焦点移过去，和 `want` 一一对应；`None` 或数量不足的部分
+    /// 移过去。
+    pub want_focus: Vec<bool>,
     /// `want` 里各标签上次保存最近输出的文件名（恢复现场时），和 `want` 一一对应：建标签时先
     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
     want_outputs: Vec<String>,
@@ -521,11 +525,11 @@ pub(crate) fn put_group(tabs: &mut Vec<TermTab>, index: usize, mut all: Vec<Term
 /// 把拆分出的终端 `tab` 排进 `tabs` 的第 `index` 个标签：排在前台终端的后面并成为前台。
 ///
 /// 拆分后各终端平分，之前拖动过的大小不再保留。
-pub(crate) fn insert_pane(tabs: &mut Vec<TermTab>, index: usize, tab: TermTab) {
+pub(crate) fn insert_pane(tabs: &mut Vec<TermTab>, index: usize, tab: TermTab, front: bool) {
     let (mut all, at) = take_group(tabs, index);
     all.insert(at + 1, tab);
     all.iter_mut().for_each(|pane| pane.share = 1.0);
-    put_group(tabs, index, all, at + 1);
+    put_group(tabs, index, all, if front { at + 1 } else { at });
 }
 
 /// 面板标签栏的高度（逻辑像素）：`card` 从顶栏那一行开始时（面板在右边）用 `TOP_BAR`，
@@ -686,6 +690,7 @@ impl App {
         t.want.clear();
         t.want_names.clear();
         t.want_shells.clear();
+        t.want_focus.clear();
         t.want_outputs.clear();
         t.want_into.clear();
         t.want_editor.clear();
@@ -871,6 +876,8 @@ impl App {
         let t = &mut self.terminal;
         t.want_shells.resize(t.want.len(), None);
         t.want_shells.push(shell);
+        t.want_focus.resize(t.want.len(), true);
+        t.want_focus.push(true);
         t.want_into.resize(t.want.len(), None);
         t.want_into.push(t.split_into.take());
         t.want_editor.resize(t.want.len(), None);

@@ -7,7 +7,8 @@
 //! 的目录和文件（见 [`remote_open`]）。`-w`、`--wait` 在给出的文件的标签
 //! 全部关闭后退出，供 `git` 等程序作为编辑器调用；`-d`、`--diff` 并排比较两个文件；`-` 读取标准
 //! 输入；`-n`、`--new-instance` 不转交正在运行的 winc，由当前进程新建实例；`-a`、`--add` 把
-//! 本机目录加到当前窗口的项目中。插件编写工具的子命令 `winc plugin` 见 [`plugin`]。
+//! 本机目录加到当前窗口的项目中。`--terminal-new`、`--terminal-split` 让当前 Winc 新建终端标签
+//! 或拆分终端窗格，`--` 之后是要运行的程序和参数。插件编写工具的子命令 `winc plugin` 见 [`plugin`]。
 
 use std::ffi::OsString;
 use std::iter::Peekable;
@@ -56,6 +57,35 @@ pub struct Merge {
     pub result: PathBuf,
 }
 
+/// 外部终端启动请求新建标签还是拆分窗格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalMode {
+    /// 新建终端标签。
+    Window,
+    /// 拆分当前活动终端标签。
+    Split,
+}
+
+/// 命令行上给出的外部终端启动请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalRequest {
+    /// 新建标签还是拆分窗格。
+    pub mode: TerminalMode,
+    /// 工作目录的绝对路径；`--cwd` 的相对路径按调用方当前目录解析，未给出时为当前目录。
+    pub cwd: PathBuf,
+    /// 是否把焦点移到新终端（默认是）。
+    pub focus: bool,
+    /// 新标签的初始名称。
+    pub name: Option<String>,
+    /// 环境变量的覆盖或新增项（`--set K=V`）。
+    pub set: Vec<(String, String)>,
+    /// 要删除的环境变量名（`--unset K`）。
+    pub unset: Vec<String>,
+    /// `--` 之后给出的程序和参数。
+    pub program: std::ffi::OsString,
+    pub args: Vec<std::ffi::OsString>,
+}
+
 /// 解析后的命令行参数。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Args {
@@ -81,6 +111,8 @@ pub struct Args {
     /// 由命令行启动脚本（`bin/winc`、`bin/winc.cmd`）启动：窗口进程需要转到后台，命令才能立即返回
     /// （见 [`crate::shell_command::detach`]）。
     pub launcher: bool,
+    /// 外部终端启动请求（`--terminal-new`、`--terminal-split`）。
+    pub terminal: Option<TerminalRequest>,
 }
 
 impl Args {
@@ -92,24 +124,110 @@ impl Args {
     }
 }
 
+/// 取选项 `option` 的值；没有给出值时返回用法错误。
+fn option_value(
+    args: &mut impl Iterator<Item = OsString>,
+    option: &str,
+) -> Result<OsString, String> {
+    args.next().ok_or_else(|| {
+        format!(
+            "{}\n\n{}",
+            t!("cmd-cli-terminal-needs-value", option = option),
+            usage()
+        )
+    })
+}
+
 /// 解析命令行参数（不含程序名）。
 ///
 /// `-h`、`--help`、`-v`、`--version` 立即返回，不检查其后的参数。
 ///
 /// # Errors
 ///
-/// 出现无法识别的选项、`--diff` 之后不足两个文件，或使用 `--wait` 但没有给出文件、也没有读取
-/// 标准输入时，返回面向用户的错误说明（含用法）。
+/// 出现无法识别的选项、`--diff` 之后不足两个文件、使用 `--wait` 但没有给出文件、也没有读取
+/// 标准输入，或终端选项缺少程序、与打开文件等选项混用时，返回面向用户的错误说明（含用法）。
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
     let mut parsed = Args::default();
     let mut options = true;
     let mut distro = None;
+    let mut terminal_mode: Option<TerminalMode> = None;
+    let mut terminal_cwd = None;
+    let mut terminal_focus = true;
+    let mut terminal_name = None;
+    let mut terminal_set = Vec::new();
+    let mut terminal_unset = Vec::new();
+    let mut terminal_option = None;
+    let mut program = None;
+    let mut program_args = Vec::new();
     let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         if options {
             match arg.to_str() {
                 Some("--") => {
+                    if terminal_mode.is_some() {
+                        program = args.next();
+                        program_args = args.collect();
+                        break;
+                    }
                     options = false;
+                    continue;
+                }
+                Some("--terminal-new" | "--terminal-split") => {
+                    let mode = match arg.to_str() {
+                        Some("--terminal-new") => TerminalMode::Window,
+                        _ => TerminalMode::Split,
+                    };
+                    if terminal_mode.replace(mode).is_some() {
+                        return Err(format!(
+                            "{}\n\n{}",
+                            t!("cmd-cli-terminal-only-one"),
+                            usage()
+                        ));
+                    }
+                    continue;
+                }
+                Some("--cwd") => {
+                    terminal_option = Some("--cwd");
+                    let value = option_value(&mut args, "--cwd")?;
+                    terminal_cwd = Some(PathBuf::from(value));
+                    continue;
+                }
+                Some("--no-focus") => {
+                    terminal_option = Some("--no-focus");
+                    terminal_focus = false;
+                    continue;
+                }
+                Some("--name") => {
+                    terminal_option = Some("--name");
+                    let value = option_value(&mut args, "--name")?;
+                    terminal_name = Some(value.to_string_lossy().into_owned());
+                    continue;
+                }
+                Some("--set") => {
+                    terminal_option = Some("--set");
+                    let value = option_value(&mut args, "--set")?;
+                    let text = value
+                        .to_str()
+                        .ok_or_else(|| format!("{}\n\n{}", t!("cmd-cli-terminal-set"), usage()))?;
+                    let Some((key, value)) = text.split_once('=') else {
+                        return Err(format!("{}\n\n{}", t!("cmd-cli-terminal-set"), usage()));
+                    };
+                    if key.is_empty() {
+                        return Err(format!("{}\n\n{}", t!("cmd-cli-terminal-set"), usage()));
+                    }
+                    terminal_set.push((key.to_owned(), value.to_owned()));
+                    continue;
+                }
+                Some("--unset") => {
+                    terminal_option = Some("--unset");
+                    let value = option_value(&mut args, "--unset")?;
+                    let key = value
+                        .to_str()
+                        .filter(|key| !key.is_empty())
+                        .ok_or_else(|| {
+                            format!("{}\n\n{}", t!("cmd-cli-terminal-unset"), usage())
+                        })?;
+                    terminal_unset.push(key.to_owned());
                     continue;
                 }
                 Some("-a" | "--add") => {
@@ -232,6 +350,49 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
         }
     }
     check_remote(&parsed)?;
+    if terminal_mode.is_some() || terminal_option.is_some() {
+        let Some(mode) = terminal_mode else {
+            return Err(format!(
+                "{}\n\n{}",
+                t!("cmd-cli-terminal-only-option"),
+                usage()
+            ));
+        };
+        if !parsed.targets.is_empty()
+            || !parsed.diffs.is_empty()
+            || !parsed.merges.is_empty()
+            || parsed.add
+            || parsed.wait
+            || parsed.stdin
+        {
+            return Err(format!(
+                "{}\n\n{}",
+                t!("cmd-cli-terminal-conflict"),
+                usage()
+            ));
+        }
+        let Some(program) = program else {
+            return Err(format!(
+                "{}\n\n{}",
+                t!("cmd-cli-terminal-needs-program"),
+                usage()
+            ));
+        };
+        let cwd = match terminal_cwd {
+            Some(path) => crate::instance::absolute(&path),
+            None => crate::instance::absolute(std::path::Path::new(".")),
+        };
+        parsed.terminal = Some(TerminalRequest {
+            mode,
+            cwd,
+            focus: terminal_focus,
+            name: terminal_name,
+            set: terminal_set,
+            unset: terminal_unset,
+            program,
+            args: program_args,
+        });
+    }
     let waits_for = !parsed.targets.is_empty() || !parsed.diffs.is_empty();
     if parsed.wait && !waits_for && !parsed.stdin {
         return Err(format!("{}\n\n{}", t!("cmd-cli-wait-needs-file"), usage()));

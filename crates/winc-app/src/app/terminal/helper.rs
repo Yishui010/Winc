@@ -308,7 +308,10 @@ impl App {
                     }
                     _ => std::mem::take(&mut t.tabs),
                 };
-                for tab in tabs.into_iter().filter(|tab| tab.run.is_none()) {
+                for tab in tabs
+                    .into_iter()
+                    .filter(|tab| tab.run.is_none() && !tab.external)
+                {
                     if Some(tab.id) == focused {
                         active = wanted.len();
                     }
@@ -321,6 +324,7 @@ impl App {
             t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
             // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
             t.want_outputs.clear();
+            t.want_focus.clear();
             t.want_into.clear();
             t.want_editor.clear();
             t.want_launch.clear();
@@ -527,8 +531,11 @@ impl App {
         }
         let size = self.terminal_size();
         let slack = self.terminal_slack();
-        // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。
-        if self.terminal.error.is_none() && waiting {
+        // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。只开后台标签时不失焦。
+        let focuses_focus = self.terminal.want.is_empty()
+            || (0..self.terminal.want.len())
+                .any(|i| self.terminal.want_focus.get(i).copied().unwrap_or(true));
+        if self.terminal.error.is_none() && waiting && focuses_focus {
             self.blur_terminal_tab();
         }
         let geometry = if waiting {
@@ -572,6 +579,7 @@ impl App {
             let columns = std::mem::take(&mut t.want_groups);
             let outputs = std::mem::take(&mut t.want_outputs);
             let launches = std::mem::take(&mut t.want_launch);
+            let focuses = std::mem::take(&mut t.want_focus);
             // 等着送的输入给建好以后要看的那个标签：新建的（排在最后），或者重开时原来看的那个。
             let target = t
                 .want_active
@@ -640,11 +648,18 @@ impl App {
                 });
                 let mut env = environment(prompt, &python, git_editor);
                 apply_agent(&mut env);
+                env.retain(|(name, _)| !launch.env_remove.contains(name));
                 // 连接终端的 ssh 经本窗口的 askpass 端点询问密码：覆盖继承的同名变量。
                 for (key, _) in &launch.env {
                     env.retain(|(name, _)| name != key);
                 }
                 env.extend(launch.env.iter().cloned());
+                // 外部终端启动请求直接运行程序，不注入 shell 集成脚本。
+                let scripts = match launch.external {
+                    true => None,
+                    false => integration.clone(),
+                };
+                let external = launch.external;
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
@@ -654,7 +669,7 @@ impl App {
                     env,
                     scrollback,
                     size,
-                    integration: integration.clone(),
+                    integration: scripts,
                     banner: Vec::new(),
                     replay,
                     record,
@@ -676,12 +691,14 @@ impl App {
                 tab.shell = chosen;
                 tab.typed = typed;
                 tab.output = output;
+                tab.external = external;
                 tab.set_host_shown(host.is_some() && host != open_host);
                 tab.set_remote_target(host);
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
                 tab.cwd = dir;
-                // 拆分出的终端加进原来的标签，排在前台终端的后面并成为前台。
+                let focus = focuses.get(i).copied().unwrap_or(true);
+                // 拆分出的终端加进原来的标签，排在前台终端的后面；默认成为前台。
                 let into = intos
                     .get(i)
                     .copied()
@@ -699,13 +716,16 @@ impl App {
                             .iter()
                             .position(|tab| tab.panes().any(|pane| pane.id == into))
                         {
-                            super::insert_pane(tabs, index, tab);
-                            *active = index;
+                            super::insert_pane(tabs, index, tab, focus);
+                            if focus {
+                                *active = index;
+                            }
                         }
                     }
                     // 恢复现场时放进它原来的那一栏。
                     None => match columns.get(i) {
-                        Some(&at) => t.place_tab(at, tab, None),
+                        Some(&at) if focus => t.place_tab(at, tab, None),
+                        Some(&at) => t.place_tab_background(at, tab),
                         None => {
                             t.tabs.push(tab);
                             t.active = t.tabs.len() - 1;
@@ -714,7 +734,7 @@ impl App {
                 }
                 t.focus_sent = false;
                 if let Some((drop, _)) = editors.get(i).copied().flatten() {
-                    to_editor.push((id, drop));
+                    to_editor.push((id, drop, focus));
                 }
             }
             if let Some(active) = t.want_active.take() {
@@ -765,8 +785,8 @@ impl App {
         }
         t.client = Some(owned);
         self.ensure_open_aux_dock_groups();
-        for (id, drop) in to_editor {
-            self.move_terminal_tab_to_editor(id, drop);
+        for (id, drop, focus) in to_editor {
+            self.move_terminal_tab_to_editor_with_focus(id, drop, focus);
         }
         self.retire_run_tabs(replaced);
         if waiting {
@@ -1012,8 +1032,9 @@ impl App {
                 // 已交互过的普通 shell 标签无论退出码如何都关闭；尚未输入就非零退出的（启动崩溃、
                 // 远端连接失败）和运行配置的标签留着，便于查看退出码和输出。
                 // 拆分出的终端也一样，只关它自己。
-                let close = (self.terminal.tabs.iter().flat_map(TermTab::panes))
-                    .any(|tab| tab.id == id && tab.run.is_none() && (code == 0 || tab.typed));
+                let close = (self.terminal.tabs.iter().flat_map(TermTab::panes)).any(|tab| {
+                    tab.id == id && tab.run.is_none() && !tab.external && (code == 0 || tab.typed)
+                });
                 if close {
                     self.close_terminal_now(id);
                 }
@@ -1044,6 +1065,16 @@ impl App {
                         winc_i18n::t!("terminal-start-failed", program = program, error = error)
                     }
                 };
+                // 外部终端启动请求起的终端：窗格保留，在窗格里显示启动失败的原因。
+                if t.by_id(id).is_some_and(|tab| tab.external) {
+                    if let Some(tab) = t.by_id(id) {
+                        tab.ended = Some(TabEnd::Disconnected);
+                        tab.error = Some(message);
+                    }
+                    self.relayout();
+                    self.request_redraw();
+                    return;
+                }
                 // 只是这个终端起不来（shell 不存在等）：说一声，其他标签和新开的终端不受影响。
                 if let Some((index, gone)) = t.remove_terminal(id) {
                     self.forget_terminal_tab(id);
@@ -1176,6 +1207,10 @@ pub(in crate::app) struct Launch {
     /// 追加给终端进程的环境变量；覆盖同名的继承变量。连接终端的 `ssh` 用它在窗口的
     /// askpass 端点上询问密码。
     pub(in crate::app) env: Vec<(Vec<u8>, Vec<u8>)>,
+    /// 从终端环境中删除的变量名（外部终端启动请求的 `--unset`）。
+    pub(in crate::app) env_remove: Vec<Vec<u8>>,
+    /// 由外部终端启动请求创建的一次性终端：不注入 shell 集成，退出后不自动重开、不随现场恢复。
+    pub(in crate::app) external: bool,
 }
 
 /// 返回在目录 `cwd` 新建终端时的启动方式。
@@ -1226,6 +1261,8 @@ pub(super) fn launch(
             login: !windows,
             cwd,
             env: Vec::new(),
+            env_remove: Vec::new(),
+            external: false,
         };
     }
     let dir = String::from_utf8_lossy(&cwd);
@@ -1239,6 +1276,8 @@ pub(super) fn launch(
             login: true,
             cwd,
             env: Vec::new(),
+            env_remove: Vec::new(),
+            external: false,
         };
     };
     let args = ["-d", place.distro.as_str(), "--cd", place.path.as_str()];
@@ -1248,6 +1287,8 @@ pub(super) fn launch(
         login: false,
         cwd: Vec::new(),
         env: Vec::new(),
+        env_remove: Vec::new(),
+        external: false,
     }
 }
 
@@ -1289,6 +1330,8 @@ fn remote_launch(
         login: false,
         cwd: Vec::new(),
         env: Vec::new(),
+        env_remove: Vec::new(),
+        external: false,
     }
 }
 
@@ -1359,6 +1402,8 @@ fn windows_launch(
         login: false,
         cwd: Vec::new(),
         env: Vec::new(),
+        env_remove: Vec::new(),
+        external: false,
     }
 }
 
@@ -1390,6 +1435,7 @@ pub(crate) const TERMINAL_ENV: &str = "WINC_TERMINAL";
 /// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
 /// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用。
+/// `WINC_CLI` 指向当前 Winc 可执行文件的绝对路径（见 [`TERMINAL_ENV`]）。
 pub(super) fn environment(
     prompt: bool,
     python: &TermPython,
@@ -1400,6 +1446,7 @@ pub(super) fn environment(
         "WINC_PYTHON",
         "WINC_PYTHON_ENV",
         TERMINAL_ENV,
+        "WINC_CLI",
         // 只有连接终端的 `ssh` 需要它（见 `open_connection_terminal`）：继承来的端点不给
         // 普通终端的进程。
         "WINC_GIT_ASKPASS",
@@ -1413,6 +1460,9 @@ pub(super) fn environment(
     if let Some(address) = crate::instance::own_address() {
         let address = os_bytes(address.as_os_str());
         env.push((TERMINAL_ENV.as_bytes().to_vec(), address));
+    }
+    if let Ok(program) = std::env::current_exe() {
+        env.push((b"WINC_CLI".to_vec(), os_bytes(program.as_os_str())));
     }
     if let Some(editor) = editor {
         env.push((b"GIT_EDITOR".to_vec(), editor.into_bytes()));

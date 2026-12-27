@@ -422,6 +422,15 @@ cmd-cli-usage =
       -a, --add             Add folders to the current window’s project (e.g. winc -a .)
       -w, --wait            Exit after all of the files’ tabs are closed (e.g. git config core.editor "winc -w")
       -n, --new-instance    Start a separate process instead of handing off to the running Winc
+      winc --terminal-new [options] -- program [args ...]
+                            Open a new terminal tab in this terminal’s container and run program
+      winc --terminal-split [options] -- program [args ...]
+                            Split the active terminal tab and run program in a new pane
+      --cwd folder          Working directory for the new terminal (default: current folder)
+      --no-focus            Leave focus where it is when opening the new terminal
+      --name name           Initial name of the new terminal tab
+      --set K=V             Set an environment variable for the new terminal; repeatable
+      --unset K             Remove an environment variable from the new terminal; repeatable
       -h, --help            Show this help
       -v, --version         Show the version
 cmd-cli-unknown-option = Unrecognized option “{ $flag }”
@@ -436,6 +445,16 @@ cmd-cli-add-not-folder = “{ $path }” isn’t an existing local folder; --add
 cmd-cli-wait-needs-file = --wait requires a file
 cmd-cli-diff-needs-files = --diff requires two files
 cmd-cli-diff-not-file = “{ $path }” doesn’t exist or isn’t a file; --diff compares existing files only
+cmd-cli-terminal-needs-program = --terminal-new and --terminal-split require a program after --
+cmd-cli-terminal-conflict = --terminal-new and --terminal-split can’t be used with files, --diff, --merge, --add or --wait
+cmd-cli-terminal-only-one = Only one of --terminal-new and --terminal-split can be given
+cmd-cli-terminal-only-option = --cwd, --no-focus, --name, --set and --unset require --terminal-new or --terminal-split
+cmd-cli-terminal-needs-value = { $option } requires a value
+cmd-cli-terminal-set = --set requires K=V
+cmd-cli-terminal-unset = --unset requires a variable name
+cmd-cli-terminal-no-app = This command must run inside a Winc terminal to open a new terminal
+cmd-cli-terminal-unreachable = Can’t reach the Winc process this terminal belongs to
+cmd-cli-terminal-refused = The Winc process didn’t accept the terminal request
 cmd-cli-merge-needs-files = --merge requires four files: current, incoming, base and result
 cmd-cli-merge-not-file = “{ $path }” doesn’t exist or isn’t a file; --merge merges existing files only
 cmd-cli-wsl-needs-name = --wsl requires a distribution name

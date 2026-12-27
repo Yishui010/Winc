@@ -1203,6 +1203,8 @@ pub(super) fn remote_run_launch(
         login: false,
         cwd: Vec::new(),
         env: Vec::new(),
+        env_remove: Vec::new(),
+        external: false,
     }
 }
 

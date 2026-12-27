@@ -20,14 +20,14 @@ impl App {
         slots: &[(DocumentId, usize)],
     ) -> Option<TerminalSession> {
         let t = &self.terminal;
-        // 运行配置的标签不恢复；拆分出的终端各记成一个标签。还没建出来的（面板保存时恢复的）
-        // 也算，放进各自要去的那一栏。
+        // 运行配置的标签和外部启动的一次性终端不恢复；拆分出的终端各记成一个标签。还没建出来的
+        // （面板保存时恢复的）也算，放进各自要去的那一栏。
         let mut columns: Vec<Vec<SavedShell>> = vec![Vec::new(); t.group_count()];
         let mut active = None;
         let focused = t.tab().map(|tab| tab.id);
         for (at, column) in columns.iter_mut().enumerate() {
             let shells = (t.group_tabs(at).iter().flat_map(|tab| tab.split_order()))
-                .filter(|tab| tab.run.is_none());
+                .filter(|tab| tab.run.is_none() && !tab.external);
             for tab in shells {
                 if Some(tab.id) == focused {
                     active = Some((at, column.len()));
@@ -41,6 +41,13 @@ impl App {
             }
         }
         for (i, cwd) in t.want.iter().enumerate() {
+            if t.want_launch
+                .get(i)
+                .and_then(Option::as_ref)
+                .is_some_and(|launch| launch.external)
+            {
+                continue;
+            }
             let at = t.want_groups.get(i).copied().unwrap_or(t.group_at);
             if let Some(column) = columns.get_mut(at) {
                 column.push(SavedShell {
@@ -205,6 +212,7 @@ impl App {
             })
             .collect();
         t.want = dirs.iter().map(|p| os_bytes(p.as_os_str())).collect();
+        t.want_focus.clear();
         t.want_names.clone_from(&session.names);
         t.want_outputs.clone_from(&session.outputs);
         // 远端目录的 shell 是那台主机上的路径，无法在本机检查；建标签时按那台主机上检测到的

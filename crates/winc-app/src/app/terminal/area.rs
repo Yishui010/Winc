@@ -72,7 +72,7 @@ impl App {
     }
 
     /// 返回当前窗格中新的编辑器终端的网格大小（见 [`App::grid_size`]）。
-    fn editor_terminal_size(&self) -> Size {
+    pub(in crate::app) fn editor_terminal_size(&self) -> Size {
         self.grid_size(lifted(self.layout.editor))
     }
 
@@ -268,6 +268,8 @@ impl App {
         let t = &mut self.terminal;
         t.want_shells.resize(t.want.len(), None);
         t.want_shells.push(shell);
+        t.want_focus.resize(t.want.len(), true);
+        t.want_focus.push(true);
         t.want_into.resize(t.want.len(), None);
         t.want_into.push(None);
         t.want_editor.resize(t.want.len(), None);
@@ -308,6 +310,8 @@ impl App {
         let t = &mut self.terminal;
         t.want_shells.resize(t.want.len(), None);
         t.want_shells.push(None);
+        t.want_focus.resize(t.want.len(), true);
+        t.want_focus.push(true);
         t.want_into.resize(t.want.len(), None);
         t.want_into.push(None);
         t.want_editor.resize(t.want.len(), None);
@@ -321,6 +325,8 @@ impl App {
             login: false,
             cwd: Vec::new(),
             env,
+            env_remove: Vec::new(),
+            external: false,
         }));
         t.want_groups.resize(t.want.len(), t.group_at);
         t.want_groups.push(group);
@@ -333,6 +339,16 @@ impl App {
 
     /// 把面板标签 `id` 放进指定编辑器窗格或边缘拆分目标，不发送关闭或新建 shell 的消息。
     pub(in crate::app) fn move_terminal_tab_to_editor(&mut self, id: u16, drop: TabDrop) {
+        self.move_terminal_tab_to_editor_with_focus(id, drop, true);
+    }
+
+    /// 同上；`focus` 为假时新标签不抢焦点，原来的编辑区标签保持活动。
+    pub(in crate::app) fn move_terminal_tab_to_editor_with_focus(
+        &mut self,
+        id: u16,
+        drop: TabDrop,
+        focus: bool,
+    ) {
         let Some(from) = self
             .terminal
             .group_of(id)
@@ -352,6 +368,7 @@ impl App {
         });
         let Some(tab) = tab else { return };
         self.make_room_for_editor();
+        let before = self.editor.active().map(|doc| doc.id);
         let index = self.editor.new_terminal(tab.label());
         let document = self.editor.documents[index].id;
         if self.terminal.groups.is_empty() {
@@ -363,24 +380,34 @@ impl App {
             shown: true,
             ..TermGroup::empty(1.0)
         });
-        self.place_terminal_editor_document(document, drop);
+        self.place_terminal_editor_document(document, drop, focus);
+        if !focus && let Some(old) = before.and_then(|id| self.editor.index_of(id)) {
+            self.editor.active = Some(old);
+        }
         self.tidy_terminal_groups();
-        self.activate_editor_terminal();
+        if focus {
+            self.activate_editor_terminal();
+        }
         self.relayout();
         self.remember_session();
         self.request_redraw();
     }
 
     /// 把刚建的终端标签 `document` 放到 `drop` 指定的位置并切换过去：放进当前窗格时挪到指定的
-    /// 序号，其余（其他窗格、边缘拆分）与拖动文件标签相同。
-    fn place_terminal_editor_document(&mut self, document: DocumentId, drop: TabDrop) {
+    /// 序号，其余（其他窗格、边缘拆分）与拖动文件标签相同。`activate` 为假时不切换标签。
+    fn place_terminal_editor_document(
+        &mut self,
+        document: DocumentId,
+        drop: TabDrop,
+        activate: bool,
+    ) {
         match drop {
             TabDrop::Into { pane, at } if pane == self.editor.panes.focused => {
                 if let (Some(index), Some(at)) = (self.editor.index_of(document), at) {
                     let to = at.min(self.editor.tab_count().saturating_sub(1));
                     self.editor.move_document(index, to);
                 }
-                if let Some(index) = self.editor.index_of(document) {
+                if activate && let Some(index) = self.editor.index_of(document) {
                     self.activate_tab(index);
                 }
             }

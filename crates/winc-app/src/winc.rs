@@ -984,6 +984,13 @@ impl Winc {
             let _ = answer.send(false);
             return;
         }
+        if let Some(request) = launch.terminal {
+            // 多窗口时沿用当前活动窗口的路由。
+            if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
+                app.open_terminal_request(request);
+            }
+            return;
+        }
         if !launch.folders.is_empty() {
             self.add_folders(event_loop, &launch.folders, launch.token);
             return;

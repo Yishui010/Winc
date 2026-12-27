@@ -422,6 +422,15 @@ cmd-cli-usage =
       -a, --add             將目錄新增到目前視窗的專案中（例如 winc -a .）
       -w, --wait            檔案的分頁全部關閉後再結束（例如 git config core.editor "winc -w"）
       -n, --new-instance    不復用正在執行的 Winc，啟動新的處理程序（例如在 Winc 的終端機中執行開發版本）
+      winc --terminal-new [選項] -- 程式 [引數 ...]
+                            在目前終端所在的終端容器新增終端機分頁並執行程式
+      winc --terminal-split [選項] -- 程式 [引數 ...]
+                            拆開目前作用中的終端機分頁，在新窗格中執行程式
+      --cwd 目錄            新終端機的工作目錄（預設為呼叫方目前目錄）
+      --no-focus            開啟新終端機時不移動焦點
+      --name 名稱           新終端機分頁的初始名稱
+      --set K=V             為新終端機設定環境變數，可多次指定
+      --unset K             從新終端機的環境中刪除變數，可多次指定
       -h, --help            顯示幫助
       -v, --version         顯示版本號
 cmd-cli-unknown-option = 無法識別的選項「{ $flag }」
@@ -436,6 +445,16 @@ cmd-cli-add-not-folder = 「{ $path }」不是已有的本機目錄，--add 只�
 cmd-cli-wait-needs-file = --wait 需要指定檔案
 cmd-cli-diff-needs-files = --diff 需要指定兩個檔案
 cmd-cli-diff-not-file = 「{ $path }」不存在或不是檔案，--diff 只能比較已有的檔案
+cmd-cli-terminal-needs-program = --terminal-new 和 --terminal-split 需要在 -- 之後指定程式
+cmd-cli-terminal-conflict = --terminal-new 和 --terminal-split 不能與開啟檔案、--diff、--merge、--add 或 --wait 一起使用
+cmd-cli-terminal-only-one = --terminal-new 和 --terminal-split 只能指定一個
+cmd-cli-terminal-only-option = --cwd、--no-focus、--name、--set 和 --unset 需要與 --terminal-new 或 --terminal-split 一起使用
+cmd-cli-terminal-needs-value = { $option } 需要指定一個值
+cmd-cli-terminal-set = --set 需要 K=V 形式
+cmd-cli-terminal-unset = --unset 需要指定變數名稱
+cmd-cli-terminal-no-app = 需要在 Winc 終端機中執行此命令才能開啟新終端機
+cmd-cli-terminal-unreachable = 無法連線到該終端機所屬的 Winc 處理程序
+cmd-cli-terminal-refused = Winc 處理程序沒有受理這次終端機要求
 cmd-cli-merge-needs-files = --merge 需要依次指定目前、對方、共同祖先和結果四個檔案
 cmd-cli-merge-not-file = 「{ $path }」不存在或不是檔案，--merge 只能合併已有的檔案
 cmd-cli-wsl-needs-name = --wsl 需要指定發行版名稱

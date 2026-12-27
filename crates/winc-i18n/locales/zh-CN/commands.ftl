@@ -422,6 +422,15 @@ cmd-cli-usage =
       -a, --add             将目录添加到当前窗口的项目中（例如 winc -a .）
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "winc -w"）
       -n, --new-instance    不复用正在运行的 Winc，启动新进程（例如在 Winc 的终端中运行开发版本）
+      winc --terminal-new [选项] -- 程序 [参数 ...]
+                            在当前终端所在的终端容器新建终端标签并运行程序
+      winc --terminal-split [选项] -- 程序 [参数 ...]
+                            拆分当前活动的终端标签，在新窗格中运行程序
+      --cwd 目录            新终端的工作目录（默认为调用方当前目录）
+      --no-focus            打开新终端时不移动焦点
+      --name 名称           新终端标签的初始名称
+      --set K=V             为新终端设置环境变量，可多次给出
+      --unset K             从新终端的环境中删除变量，可多次给出
       -h, --help            显示帮助
       -v, --version         显示版本号
 cmd-cli-unknown-option = 无法识别的选项「{ $flag }」
@@ -436,6 +445,16 @@ cmd-cli-add-not-folder = 「{ $path }」不是已有的本机目录，--add 只�
 cmd-cli-wait-needs-file = --wait 需要指定文件
 cmd-cli-diff-needs-files = --diff 需要指定两个文件
 cmd-cli-diff-not-file = 「{ $path }」不存在或不是文件，--diff 只能比较已有的文件
+cmd-cli-terminal-needs-program = --terminal-new 和 --terminal-split 需要在 -- 之后指定程序
+cmd-cli-terminal-conflict = --terminal-new 和 --terminal-split 不能与打开文件、--diff、--merge、--add 或 --wait 一起使用
+cmd-cli-terminal-only-one = --terminal-new 和 --terminal-split 只能给出一个
+cmd-cli-terminal-only-option = --cwd、--no-focus、--name、--set 和 --unset 需要与 --terminal-new 或 --terminal-split 一起使用
+cmd-cli-terminal-needs-value = { $option } 需要指定一个值
+cmd-cli-terminal-set = --set 需要 K=V 形式
+cmd-cli-terminal-unset = --unset 需要指定变量名
+cmd-cli-terminal-no-app = 需要在 Winc 终端中运行此命令才能打开新终端
+cmd-cli-terminal-unreachable = 无法连接到该终端所属的 Winc 进程
+cmd-cli-terminal-refused = Winc 进程没有受理这次终端请求
 cmd-cli-merge-needs-files = --merge 需要依次指定当前、对方、共同祖先和结果四个文件
 cmd-cli-merge-not-file = 「{ $path }」不存在或不是文件，--merge 只能合并已有的文件
 cmd-cli-wsl-needs-name = --wsl 需要指定发行版名称

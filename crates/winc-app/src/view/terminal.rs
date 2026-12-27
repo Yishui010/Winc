@@ -1229,6 +1229,9 @@ fn end_note(app: &App) -> Option<(String, Color)> {
         return Some((t!("terminal-helper-exited").to_string(), p.error));
     }
     let tab = app.terminal.tab()?;
+    if let Some(error) = &tab.error {
+        return Some((error.clone(), p.error));
+    }
     Some(match tab.ended? {
         TabEnd::Exited(_) if tab.run.is_some() && tab.stopped => {
             (t!("terminal-run-stopped").to_string(), p.text_dim)

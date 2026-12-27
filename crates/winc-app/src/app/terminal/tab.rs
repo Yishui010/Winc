@@ -185,6 +185,10 @@ pub(crate) struct TermTab {
     remote_label: String,
     /// 标签运行的配置；普通的 shell 标签为 `None`。
     pub run: Option<crate::app::terminal::run::RunEntry>,
+    /// 由外部终端启动请求创建的一次性终端：退出后保留窗格与输出，不随现场恢复，不自动重开。
+    pub external: bool,
+    /// 程序启动失败时在窗格里显示的说明。
+    pub error: Option<String>,
     /// 程序退出后重新运行配置。
     pub rerun: bool,
     /// 程序是用户停止的，不是自己退出的。
@@ -348,6 +352,8 @@ impl TermTab {
             host_shown: false,
             remote_label: String::new(),
             run: None,
+            external: false,
+            error: None,
             rerun: false,
             stopped: false,
             size,

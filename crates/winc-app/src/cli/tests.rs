@@ -237,3 +237,87 @@ fn numbers_after_a_file_are_its_line_and_column() {
     }
     assert_eq!(args(&["--", "a.rs", "2"]).unwrap().targets.len(), 2);
 }
+
+/// `--terminal-new`、`--terminal-split` 及其选项，`--` 之后的程序和参数原样保留。
+#[test]
+fn terminal_options_parse_structured_request() {
+    let parsed = args(&[
+        "--terminal-new",
+        "--cwd",
+        "sub/dir",
+        "--name",
+        "omp fork",
+        "--set",
+        "A=B",
+        "--set",
+        "X=Y=Z",
+        "--unset",
+        "C",
+        "--",
+        "/bin/prog",
+        "-x",
+        "--flag",
+    ])
+    .unwrap();
+    assert!(parsed.targets.is_empty());
+    assert_eq!(
+        parsed.terminal,
+        Some(TerminalRequest {
+            mode: TerminalMode::Window,
+            cwd: std::env::current_dir().unwrap().join("sub/dir"),
+            focus: true,
+            name: Some("omp fork".to_owned()),
+            set: vec![
+                ("A".to_owned(), "B".to_owned()),
+                ("X".to_owned(), "Y=Z".to_owned()),
+            ],
+            unset: vec!["C".to_owned()],
+            program: OsString::from("/bin/prog"),
+            args: vec![OsString::from("-x"), OsString::from("--flag")],
+        })
+    );
+
+    let parsed = args(&["--terminal-split", "--no-focus", "--", "cmd", "/c", "echo"]).unwrap();
+    let request = parsed.terminal.unwrap();
+    assert_eq!(request.mode, TerminalMode::Split);
+    assert_eq!(request.cwd, std::env::current_dir().unwrap());
+    assert!(!request.focus);
+    assert_eq!(request.program, OsString::from("cmd"));
+    assert_eq!(request.args, [OsString::from("/c"), OsString::from("echo")]);
+}
+
+/// 终端选项缺少程序、缺少值，或与打开文件等选项混用，都是用法错误。
+#[test]
+fn terminal_option_misuse_is_an_error() {
+    for bad in [
+        &["--terminal-new"][..],
+        &["--terminal-new", "--"][..],
+        &["--terminal-new", "file.txt", "--", "prog"][..],
+        &["--terminal-new", "--diff", "a", "b", "--", "prog"][..],
+        &[
+            "--terminal-new",
+            "--merge",
+            "a",
+            "b",
+            "c",
+            "d",
+            "--",
+            "prog",
+        ][..],
+        &["--terminal-new", "--add", ".", "--", "prog"][..],
+        &["--terminal-new", "--wait", "--", "prog"][..],
+        &["--terminal-new", "-", "--", "prog"][..],
+        &["--terminal-new", "--terminal-split", "--", "prog"][..],
+        &["--terminal-new", "--set", "NOVALUE", "--", "prog"][..],
+        &["--terminal-new", "--set", "=value", "--", "prog"][..],
+        &["--terminal-new", "--unset", "", "--", "prog"][..],
+        &["--terminal-new", "--cwd"][..],
+        &["--terminal-new", "--name"][..],
+        &["--terminal-new", "--set"][..],
+        &["--terminal-new", "--unset"][..],
+        &["--cwd", "folder", "prog"][..],
+        &["--no-focus"][..],
+    ] {
+        assert!(args(bad).is_err(), "{bad:?}");
+    }
+}

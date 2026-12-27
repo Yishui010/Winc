@@ -46,6 +46,8 @@ pub(super) fn remote_run(config: &RunConfig, root: &Path) -> Option<Launch> {
         login: false,
         cwd: Vec::new(),
         env: Vec::new(),
+        env_remove: Vec::new(),
+        external: false,
     })
 }
 

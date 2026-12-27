@@ -163,6 +163,130 @@ fn oversized_messages_are_dropped() {
     drop(listener);
 }
 
+fn terminal_sample() -> Terminal {
+    Terminal {
+        mode: TerminalMode::Split,
+        cwd: PathBuf::from("/p/项目"),
+        program: OsString::from("omp"),
+        args: vec![OsString::from("--fork"), OsString::from("a b")],
+        set: vec![("A".to_owned(), "B=C".to_owned())],
+        unset: vec!["C".to_owned()],
+        name: Some("omp fork".to_owned()),
+        focus: false,
+    }
+}
+
+/// 第 6 版终端请求编解码往返；不含终端请求的消息仍按第 1 至 5 版发送。
+#[test]
+fn terminal_messages_round_trip_and_older_versions_are_unchanged() {
+    for (focus, name, mode) in [
+        (true, None, TerminalMode::Window),
+        (false, Some("omp fork".to_owned()), TerminalMode::Split),
+    ] {
+        let terminal = Terminal {
+            focus,
+            name,
+            mode,
+            ..terminal_sample()
+        };
+        let launch = Launch {
+            targets: vec![target("/p/a", Some(0), None)],
+            token: Some("winc-token".to_owned()),
+            terminal: Some(terminal),
+            ..Default::default()
+        };
+        let bytes = encode(&launch);
+        assert!(bytes.starts_with(HELLO_TERMINAL.as_bytes()), "{bytes:?}");
+        assert_eq!(decode(&bytes), Some(launch));
+    }
+
+    // 没有终端请求：第 1 版不带令牌的目标保持原样。
+    assert_eq!(encode(&Launch::default()), HELLO.as_bytes());
+    let v1 = Launch::with_targets(vec![target("/p/a", Some(1), Some(2))]);
+    let bytes = encode(&v1);
+    assert!(bytes.starts_with(HELLO.as_bytes()));
+    assert_eq!(decode(&bytes), Some(v1));
+
+    // 第 2 版只带令牌。
+    let v2 = Launch {
+        token: Some("token".to_owned()),
+        ..Default::default()
+    };
+    let bytes = encode(&v2);
+    assert!(bytes.starts_with(HELLO_TOKEN.as_bytes()));
+    assert_eq!(decode(&bytes), Some(v2));
+
+    // 第 5 版要求等待。
+    let v5 = Launch {
+        targets: vec![target("/p/a", Some(0), None)],
+        wait: true,
+        ..Default::default()
+    };
+    let bytes = encode(&v5);
+    assert!(bytes.starts_with(HELLO_WAIT.as_bytes()));
+    assert_eq!(decode(&bytes), Some(v5));
+}
+
+/// 终端请求不向旧版本退回重发：对方没有答复或回 `busy` 时失败。
+#[test]
+fn terminal_requests_are_not_downgraded() {
+    let launch = Launch {
+        terminal: Some(terminal_sample()),
+        ..Default::default()
+    };
+    for reply in ["", "busy\n"] {
+        let messages = std::cell::RefCell::new(Vec::new());
+        let accepted = deliver(&launch, |message| {
+            messages.borrow_mut().push(message.to_vec());
+            Ok(reply.to_owned())
+        });
+        assert!(!accepted);
+        let messages = messages.into_inner();
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].starts_with(HELLO_TERMINAL.as_bytes()));
+    }
+    let messages = std::cell::RefCell::new(Vec::new());
+    assert!(deliver(&launch, |message| {
+        messages.borrow_mut().push(message.to_vec());
+        Ok("ok\n".to_owned())
+    }));
+    assert_eq!(messages.into_inner().len(), 1);
+}
+
+/// 终端请求只发往给定地址；地址不可达时报错，不改发其他通道。
+#[cfg(any(unix, windows))]
+#[test]
+fn terminal_requests_go_only_to_their_address() {
+    use std::time::Duration;
+    let suffix = format!("{}-{}", std::process::id(), line!());
+    let address = if cfg!(unix) {
+        std::env::temp_dir().join(format!("winc-terminal-{suffix}.sock"))
+    } else {
+        PathBuf::from(format!(r"\\.\pipe\winc-test-terminal-{suffix}"))
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let listener = imp::Listener::bind_at(address.clone(), move |launch: Launch, answer| {
+        if answer.send(true).is_ok() {
+            let _ = tx.send(launch);
+        }
+    })
+    .unwrap();
+    let launch = Launch {
+        terminal: Some(terminal_sample()),
+        ..Default::default()
+    };
+    assert_eq!(forward_to(&address, &launch), Handoff::Accepted);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), launch);
+    let missing = if cfg!(unix) {
+        std::env::temp_dir().join(format!("winc-terminal-missing-{suffix}.sock"))
+    } else {
+        PathBuf::from(format!(r"\\.\pipe\winc-test-terminal-missing-{suffix}"))
+    };
+    assert_eq!(forward_to(&missing, &launch), Handoff::Unreachable);
+    drop(listener);
+    let _ = std::fs::remove_file(&address);
+}
+
 /// 回归：消息不限长度时会全部读进内存；管道上的长度前缀超过上限时不读消息，也不交给界面线程。
 #[cfg(windows)]
 #[test]

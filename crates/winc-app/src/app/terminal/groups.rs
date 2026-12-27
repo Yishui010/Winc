@@ -324,12 +324,29 @@ impl TerminalPanel {
             _ => (&mut self.tabs, &mut self.active),
         };
         if editor && !tabs.is_empty() {
-            super::insert_pane(tabs, 0, tab);
+            super::insert_pane(tabs, 0, tab, true);
             *active = 0;
         } else {
             let slot = slot.unwrap_or(tabs.len()).min(tabs.len());
             tabs.insert(slot, tab);
             *active = slot;
+        }
+    }
+
+    /// 把标签 `tab` 放进第 `at` 栏末尾，不切换正在看的标签；这一栏原来没有标签时显示新标签。
+    pub(crate) fn place_tab_background(&mut self, at: usize, tab: TermTab) {
+        while at >= self.group_count() {
+            let n = self.group_count();
+            self.insert_group(n, Dock::Primary);
+        }
+        let (tabs, active) = match self.groups.get_mut(at) {
+            Some(group) if at != self.group_at => (&mut group.tabs, &mut group.active),
+            _ => (&mut self.tabs, &mut self.active),
+        };
+        let empty = tabs.is_empty();
+        tabs.push(tab);
+        if empty {
+            *active = tabs.len() - 1;
         }
     }
 
@@ -374,6 +391,9 @@ impl TerminalPanel {
             }
             if i < self.want_shells.len() {
                 self.want_shells.remove(i);
+            }
+            if i < self.want_focus.len() {
+                self.want_focus.remove(i);
             }
             if i < self.want_outputs.len() {
                 self.want_outputs.remove(i);

@@ -116,7 +116,7 @@ pub fn run() {
         };
         std::process::exit(code);
     }
-    let args = match cli::parse(std::env::args_os().skip(1)) {
+    let mut args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(args) if args.help => {
             println!("{}", cli::usage());
             return;
@@ -131,6 +131,9 @@ pub fn run() {
             std::process::exit(2);
         }
     };
+    if let Some(request) = args.terminal.take() {
+        std::process::exit(terminal_request(request));
+    }
 
     let bench = Bench::from_env();
     bench.on_start();
@@ -201,7 +204,6 @@ pub fn run() {
     // 闭或读标准输入，自己打开；只有内置终端中的 `--wait` 交出去，在该应用里打开并等它的标签关闭。
     // 测量时、指定了 `--new-instance` 时也不交出去。读不了的目标现在就报告：之后可能交给其他进程，
     // 错误不再回到这个终端。
-    let mut args = args;
     if let Err(message) = cli::check_inputs(&args) {
         eprintln!("winc: {message}");
         std::process::exit(1);
@@ -637,10 +639,51 @@ fn hand_over(
         merges: merges.collect(),
         token,
         wait: args.wait,
+        terminal: None,
     };
     match owner {
         Some(address) => instance::forward_to(address, &launch),
         None => instance::forward_to_app(&launch),
+    }
+}
+
+/// 把终端请求交给 [`app::terminal::TERMINAL_ENV`] 指向的当前 Winc 进程，返回退出码。
+///
+/// 没有该地址或目标不可达时不回退到整个应用的通道：错误写到标准错误并返回非零退出码。
+fn terminal_request(request: cli::TerminalRequest) -> i32 {
+    let Some(address) =
+        std::env::var_os(app::terminal::TERMINAL_ENV).filter(|address| !address.is_empty())
+    else {
+        eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-no-app"));
+        return 1;
+    };
+    let mode = match request.mode {
+        cli::TerminalMode::Window => instance::TerminalMode::Window,
+        cli::TerminalMode::Split => instance::TerminalMode::Split,
+    };
+    let launch = instance::Launch {
+        terminal: Some(instance::Terminal {
+            mode,
+            cwd: request.cwd,
+            program: request.program,
+            args: request.args,
+            set: request.set,
+            unset: request.unset,
+            name: request.name,
+            focus: request.focus,
+        }),
+        ..Default::default()
+    };
+    match instance::forward_to(Path::new(&address), &launch) {
+        instance::Handoff::Accepted => 0,
+        instance::Handoff::Unreachable => {
+            eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-unreachable"));
+            1
+        }
+        instance::Handoff::Refused => {
+            eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-refused"));
+            1
+        }
     }
 }
 

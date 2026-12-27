@@ -4,7 +4,8 @@
 //! 或 `app_pipe_name` 决定，后者只在 Windows 上使用。Unix 套接字放在只有当前用户能创建的目录中，
 //! 命名管道拒绝来自其他主机的连接。消息格式为一行版本号，第 2 版在其后另有一行激活令牌（见
 //! [`LaunchTokens`]），第 3 版添加带种类的项目，第 4 版的位置可以带范围，第 5 版要求等待（见
-//! [`Launch::wait`]），格式见 [`encode`]。没有激活令牌、带种类的项目和范围时发送第 1 版消息。
+//! [`Launch::wait`]），第 6 版添加外部终端启动请求（见 [`Launch::terminal`]），格式见 [`encode`]。
+//! 没有激活令牌、带种类的项目、范围、等待和终端请求时发送第 1 版消息。
 //!
 //! 持有 [`AppLock`] 的进程正在退出时回 `busy`，此时新进程自己打开目标。连不上时新进程争夺
 //! [`AppLock`]（见 [`claim`]）：拿到的自己打开，没拿到的等持有者开始等待后再交给它。
@@ -14,6 +15,7 @@
     reason = "只访问本机：本机的单实例通道和私有目录"
 )]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use winc_editor::goto::TargetPos;
@@ -31,6 +33,8 @@ const HELLO_POS: &str = "winc-open 4\n";
 
 /// 要求等待的消息（第 5 版）的第一行，下一行是令牌（没有时为空行）。
 const HELLO_WAIT: &str = "winc-open 5\n";
+/// 带外部终端启动请求的消息（第 6 版）的第一行，下一行是令牌（没有时为空行）。
+const HELLO_TERMINAL: &str = "winc-open 6\n";
 
 /// 把内容交给另一个 winc 的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,15 @@ impl Handoff {
     }
 }
 
+/// 外部终端启动请求新建标签还是拆分窗格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalMode {
+    /// 在发出请求的终端所在的终端容器新建终端标签。
+    Window,
+    /// 拆分当前活动终端标签。
+    Split,
+}
+
 /// 新启动的 winc 交来的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Launch {
@@ -70,6 +83,29 @@ pub struct Launch {
     pub token: Option<String>,
     /// 新进程要等 `targets` 的标签全部关闭（`--wait`）：对方收下后保持连接，关闭后才断开。
     pub wait: bool,
+    /// 由终端内运行的程序发起的请求：新建终端标签或拆分终端窗格。
+    pub terminal: Option<Terminal>,
+}
+
+/// 由终端内运行的程序发起的外部终端启动请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Terminal {
+    /// 新建标签还是拆分窗格。
+    pub mode: TerminalMode,
+    /// 工作目录的绝对路径。
+    pub cwd: PathBuf,
+    /// 要运行的程序。
+    pub program: OsString,
+    /// 传给程序的参数。
+    pub args: Vec<OsString>,
+    /// 覆盖或新增的环境变量。
+    pub set: Vec<(String, String)>,
+    /// 要删除的环境变量。
+    pub unset: Vec<String>,
+    /// 新标签的初始名称。
+    pub name: Option<String>,
+    /// 是否把焦点移到新终端。
+    pub focus: bool,
 }
 
 /// Wayland 合成器交给新进程的激活令牌所在的环境变量。
@@ -290,23 +326,30 @@ fn without_ranges(launch: &Launch) -> Launch {
 /// 第 1、2 版在消息头之后每项依次为路径、行号、列号三个以 NUL 结尾的字段，行号与列号从 0 起，
 /// 未指定时为空。第 3 版每项先写种类，`open` 之后同上，`diff` 之后是左右两个路径，`merge`
 /// 之后依次是当前、对方、共同祖先和结果，`add` 之后是目录路径。位置带范围时用第 4 版：同第 3 版，
-/// `open` 之后是路径和位置（见 [`encode_pos`]）。
+/// `open` 之后是路径和位置（见 [`encode_pos`]）。带终端请求时用第 6 版，在其余各项之后写
+/// `terminal` 项；不含终端请求的消息仍按前面各版编码。
 fn encode(launch: &Launch) -> Vec<u8> {
     let token = launch.token.as_deref().filter(|token| valid_token(token));
-    let extended = launch.wait || launch.targets.iter().any(ranged);
+    let extended = launch.wait || launch.targets.iter().any(ranged) || launch.terminal.is_some();
     let tagged = extended
         || !launch.diffs.is_empty()
         || !launch.merges.is_empty()
         || !launch.folders.is_empty();
-    let mut out = if extended {
-        let hello = if launch.wait { HELLO_WAIT } else { HELLO_POS };
-        format!("{hello}{}\n", token.unwrap_or_default()).into_bytes()
-    } else {
-        match (tagged, token) {
-            (true, token) => format!("{HELLO_DIFF}{}\n", token.unwrap_or_default()).into_bytes(),
-            (false, Some(token)) => format!("{HELLO_TOKEN}{token}\n").into_bytes(),
-            (false, None) => HELLO.as_bytes().to_vec(),
+    let hello = match (&launch.terminal, extended) {
+        (Some(_), _) => HELLO_TERMINAL,
+        (None, true) if launch.wait => HELLO_WAIT,
+        (None, true) => HELLO_POS,
+        (None, false) if tagged => HELLO_DIFF,
+        (None, false) => "",
+    };
+    let mut out = match hello {
+        HELLO_TERMINAL | HELLO_WAIT | HELLO_POS | HELLO_DIFF => {
+            format!("{hello}{}\n", token.unwrap_or_default()).into_bytes()
         }
+        _ => match token {
+            Some(token) => format!("{HELLO_TOKEN}{token}\n").into_bytes(),
+            None => HELLO.as_bytes().to_vec(),
+        },
     };
     let mut field = |bytes: &[u8]| {
         out.extend_from_slice(bytes);
@@ -345,6 +388,39 @@ fn encode(launch: &Launch) -> Vec<u8> {
     if launch.wait {
         field(b"wait");
     }
+    if let Some(terminal) = &launch.terminal {
+        field(b"terminal");
+        field(match terminal.mode {
+            TerminalMode::Window => b"window",
+            TerminalMode::Split => b"split",
+        });
+        field(terminal.cwd.as_os_str().as_encoded_bytes());
+        field(terminal.program.as_encoded_bytes());
+        field(if terminal.focus { b"1" } else { b"0" });
+        match &terminal.name {
+            Some(name) => {
+                field(b"1");
+                field(name.as_bytes());
+            }
+            None => {
+                field(b"0");
+                field(b"");
+            }
+        }
+        field(terminal.args.len().to_string().as_bytes());
+        for arg in &terminal.args {
+            field(arg.as_encoded_bytes());
+        }
+        field(terminal.set.len().to_string().as_bytes());
+        for (key, value) in &terminal.set {
+            field(key.as_bytes());
+            field(value.as_bytes());
+        }
+        field(terminal.unset.len().to_string().as_bytes());
+        for key in &terminal.unset {
+            field(key.as_bytes());
+        }
+    }
     out
 }
 
@@ -354,13 +430,19 @@ fn decode(bytes: &[u8]) -> Option<Launch> {
         let end = rest.iter().position(|&b| b == b'\n')?;
         Some((std::str::from_utf8(&rest[..end]).ok()?.to_owned(), end + 1))
     };
-    let mut tagged = [(HELLO_WAIT, true), (HELLO_POS, true), (HELLO_DIFF, false)].into_iter();
-    let (mut launch, token) = match tagged
-        .find_map(|(hello, ranged)| Some((bytes.strip_prefix(hello.as_bytes())?, ranged)))
-    {
-        Some((rest, ranged)) => {
+    let mut tagged = [
+        (HELLO_TERMINAL, true, true),
+        (HELLO_WAIT, true, false),
+        (HELLO_POS, true, false),
+        (HELLO_DIFF, false, false),
+    ]
+    .into_iter();
+    let (mut launch, token) = match tagged.find_map(|(hello, ranged, terminal)| {
+        Some((bytes.strip_prefix(hello.as_bytes())?, ranged, terminal))
+    }) {
+        Some((rest, ranged, terminal)) => {
             let (token, start) = token_line(rest)?;
-            (decode_items(&rest[start..], ranged)?, Some(token))
+            (decode_items(&rest[start..], ranged, terminal)?, Some(token))
         }
         None => match bytes.strip_prefix(HELLO_TOKEN.as_bytes()) {
             Some(rest) => {
@@ -403,14 +485,16 @@ fn decode_targets(body: &[u8]) -> Option<Vec<Target>> {
         .collect()
 }
 
-/// 解码第 3、4 版消息头之后的各项：要打开的目标、要比较和合并的文件；格式不对时返回 `None`。
+/// 解码第 3 至 6 版消息头之后的各项：要打开的目标、要比较和合并的文件和终端请求；格式不对时返回
+/// `None`。
 ///
-/// `ranged` 为真（第 4 版）时打开的一项是路径和位置（见 [`decode_pos`]），否则是路径、行号和
-/// 列号（见 [`target_from`]）。
-fn decode_items(body: &[u8], ranged: bool) -> Option<Launch> {
+/// `ranged` 为真（第 4 版起）时打开的一项是路径和位置（见 [`decode_pos`]），否则是路径、行号和
+/// 列号（见 [`target_from`]）。`terminal` 为真（第 6 版）时允许一项终端请求，且必须有且只有一项。
+fn decode_items(body: &[u8], ranged: bool, terminal: bool) -> Option<Launch> {
     let mut launch = Launch::default();
+    let mut request = None;
     if body.is_empty() {
-        return Some(launch);
+        return (!terminal).then_some(launch);
     }
     let mut fields = body.strip_suffix(&[0])?.split(|&b| b == 0);
     while let Some(kind) = fields.next() {
@@ -434,10 +518,77 @@ fn decode_items(body: &[u8], ranged: bool) -> Option<Launch> {
                 result: path_from_bytes(fields.next()?)?,
             }),
             b"wait" => launch.wait = true,
+            b"terminal" if terminal => {
+                if request.is_some() {
+                    return None;
+                }
+                request = Some(decode_terminal(&mut fields)?);
+            }
             _ => return None,
         }
     }
+    if terminal && request.is_none() {
+        return None;
+    }
+    launch.terminal = request;
     Some(launch)
+}
+
+/// 解码 `terminal` 项的各个字段；格式不对时返回 `None`。
+fn decode_terminal<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Terminal> {
+    let mode = match fields.next()? {
+        b"window" => TerminalMode::Window,
+        b"split" => TerminalMode::Split,
+        _ => return None,
+    };
+    let cwd = path_from_bytes(fields.next()?)?;
+    let program = os_string_from_bytes(fields.next()?)?;
+    let focus = match fields.next()? {
+        b"1" => true,
+        b"0" => false,
+        _ => return None,
+    };
+    let has_name = match fields.next()? {
+        b"1" => true,
+        b"0" => false,
+        _ => return None,
+    };
+    let name_field = fields.next()?;
+    let name = match has_name {
+        true => Some(std::str::from_utf8(name_field).ok()?.to_owned()),
+        false if name_field.is_empty() => None,
+        false => return None,
+    };
+    let count = |fields: &mut dyn Iterator<Item = &'a [u8]>| -> Option<usize> {
+        std::str::from_utf8(fields.next()?).ok()?.parse().ok()
+    };
+    let n = count(&mut *fields)?;
+    let mut args = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        args.push(os_string_from_bytes(fields.next()?)?);
+    }
+    let n = count(&mut *fields)?;
+    let mut set = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let key = std::str::from_utf8(fields.next()?).ok()?.to_owned();
+        let value = std::str::from_utf8(fields.next()?).ok()?.to_owned();
+        set.push((key, value));
+    }
+    let n = count(&mut *fields)?;
+    let mut unset = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        unset.push(std::str::from_utf8(fields.next()?).ok()?.to_owned());
+    }
+    Some(Terminal {
+        mode,
+        cwd,
+        program,
+        args,
+        set,
+        unset,
+        name,
+        focus,
+    })
 }
 
 /// 由路径、0 起行号、0 起列号三个字段还原目标；行号、列号为空时未指定，不是数字时返回 `None`。
@@ -469,6 +620,10 @@ fn target_from(path: &[u8], line: &[u8], col: &[u8]) -> Option<Target> {
 /// 改发第 1 版消息；答复 `busy` 时不重发。第 3 版消息没有可退回的版本，未收下时由新进程自己打开。
 fn deliver(launch: &Launch, send: impl Fn(&[u8]) -> std::io::Result<String>) -> bool {
     let reply = |launch: &Launch| send(&encode(launch));
+    // 终端请求只有第 6 版能表示：较早的版本不认识它，不能退回旧版重发。
+    if launch.terminal.is_some() {
+        return reply(launch).is_ok_and(|line| line == "ok\n");
+    }
     let mut current = launch.clone();
     if current.targets.iter().any(ranged) {
         match reply(&current) {
@@ -519,6 +674,19 @@ fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
 #[cfg(not(unix))]
 fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+/// 把 [`encode`] 写出的程序名、参数字节还原成字符串；不是 UTF-8 时返回 `None`。
+#[cfg(unix)]
+fn os_string_from_bytes(bytes: &[u8]) -> Option<OsString> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::ffi::OsStr::from_bytes(bytes).to_os_string())
+}
+
+/// 把 [`encode`] 写出的程序名、参数字节还原成字符串；不是 UTF-8 时返回 `None`。
+#[cfg(not(unix))]
+fn os_string_from_bytes(bytes: &[u8]) -> Option<OsString> {
+    std::str::from_utf8(bytes).ok().map(OsString::from)
 }
 
 #[cfg(unix)]
