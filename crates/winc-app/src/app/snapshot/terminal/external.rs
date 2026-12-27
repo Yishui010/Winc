@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::terminal::TabEnd;
+use crate::cli::{TerminalMode, TerminalRequest};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use winc_pty::protocol::{FromHelper, StartFailure, ToHelper};
@@ -31,8 +32,8 @@ fn normal_tab(app: &mut App, dir: &Path) -> u16 {
     tab.id
 }
 
-fn request(dir: &Path, mode: crate::instance::TerminalMode) -> crate::instance::Terminal {
-    crate::instance::Terminal {
+fn request(dir: &Path, mode: TerminalMode) -> TerminalRequest {
+    TerminalRequest {
         mode,
         cwd: dir.to_path_buf(),
         program: OsString::from("/bin/prog"),
@@ -40,6 +41,7 @@ fn request(dir: &Path, mode: crate::instance::TerminalMode) -> crate::instance::
         set: vec![("A".to_owned(), "B".to_owned())],
         unset: vec!["PATH".to_owned()],
         name: Some("omp fork".to_owned()),
+        origin: None,
         focus: true,
     }
 }
@@ -58,7 +60,7 @@ fn window_request_opens_tab_with_program_and_environment() {
     let old = normal_tab(&mut app, &dir);
     let log = app.attach_recording_helper(&dir);
     app.focus = Focus::Terminal;
-    app.open_terminal_request(request(&dir, crate::instance::TerminalMode::Window));
+    app.open_terminal_request(request(&dir, TerminalMode::Window));
     app.relayout();
 
     assert_eq!(app.terminal.tabs.len(), 2);
@@ -68,6 +70,7 @@ fn window_request_opens_tab_with_program_and_environment() {
     assert!(tab.external);
     assert_eq!(app.focus, Focus::Terminal);
     assert_eq!(app.terminal.active, 1);
+    assert!(!app.terminals_untouched());
 
     let sent = app.sent_to_helper(&log);
     let ToHelper::Spawn {
@@ -82,6 +85,7 @@ fn window_request_opens_tab_with_program_and_environment() {
     else {
         unreachable!();
     };
+    let tab_id = tab.id;
     assert_eq!(program.as_deref(), Some(&b"/bin/prog"[..]));
     assert_eq!(args, &vec![b"arg1".to_vec(), b"--arg2".to_vec()]);
     assert!(!*login);
@@ -89,6 +93,7 @@ fn window_request_opens_tab_with_program_and_environment() {
     assert_eq!(integration, &None);
     assert!(env.contains(&(b"A".to_vec(), b"B".to_vec())));
     assert!(!env.iter().any(|(key, _)| key.as_slice() == b"PATH"));
+    assert!(env.contains(&(b"WINC_PANE_ID".to_vec(), tab_id.to_string().into_bytes())));
     let cli = env
         .iter()
         .find_map(|(key, value)| (key.as_slice() == b"WINC_CLI").then(|| value.clone()))
@@ -108,7 +113,7 @@ fn no_focus_request_keeps_focus_and_active_tab() {
     let old = normal_tab(&mut app, &dir);
     let _log = app.attach_recording_helper(&dir);
     app.focus = Focus::Terminal;
-    let mut request = request(&dir, crate::instance::TerminalMode::Window);
+    let mut request = request(&dir, TerminalMode::Window);
     request.focus = false;
     app.open_terminal_request(request);
     app.relayout();
@@ -127,7 +132,7 @@ fn split_request_targets_active_tab_and_retains_output() {
     let old = normal_tab(&mut app, &dir);
     let _log = app.attach_recording_helper(&dir);
     app.focus = Focus::Editor;
-    app.open_terminal_request(request(&dir, crate::instance::TerminalMode::Split));
+    app.open_terminal_request(request(&dir, TerminalMode::Split));
     app.relayout();
 
     assert_eq!(app.terminal.tabs.len(), 1);
@@ -162,13 +167,14 @@ fn split_request_targets_active_tab_and_retains_output() {
 fn split_request_without_tabs_degrades_to_new_tab() {
     let (mut app, dir) = setup("external-split-empty");
     let _log = app.attach_recording_helper(&dir);
-    app.open_terminal_request(request(&dir, crate::instance::TerminalMode::Split));
+    app.open_terminal_request(request(&dir, TerminalMode::Split));
     app.relayout();
     assert_eq!(app.terminal.tabs.len(), 1);
     let tab = app.terminal.tab().unwrap();
     assert_eq!(tab.pane_count(), 1);
     assert!(tab.external);
     assert_eq!(app.focus, Focus::Terminal);
+    assert!(!app.terminals_untouched());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -177,7 +183,7 @@ fn split_request_without_tabs_degrades_to_new_tab() {
 fn failed_external_terminal_keeps_pane_and_is_not_restored() {
     let (mut app, dir) = setup("external-failed");
     let _log = app.attach_recording_helper(&dir);
-    app.open_terminal_request(request(&dir, crate::instance::TerminalMode::Window));
+    app.open_terminal_request(request(&dir, TerminalMode::Window));
     app.relayout();
     let id = app.terminal.tab().unwrap().id;
     app.terminal_message(FromHelper::Failed {
@@ -207,7 +213,7 @@ fn window_request_in_editor_container_opens_editor_tab() {
     let log = app.attach_recording_helper(&dir);
     assert!(app.terminal_in_editor());
     let before = app.editor.documents.len();
-    app.open_terminal_request(request(&dir, crate::instance::TerminalMode::Window));
+    app.open_terminal_request(request(&dir, TerminalMode::Window));
     app.relayout();
     assert_eq!(app.editor.documents.len(), before + 1);
     assert!(app.terminal_in_editor());
@@ -224,7 +230,7 @@ fn window_request_in_editor_container_opens_editor_tab() {
     ));
 
     let active = app.editor.active().unwrap().id;
-    let mut background = request(&dir, crate::instance::TerminalMode::Window);
+    let mut background = request(&dir, TerminalMode::Window);
     background.focus = false;
     background.name = Some("background".to_owned());
     app.open_terminal_request(background);
@@ -234,16 +240,54 @@ fn window_request_in_editor_container_opens_editor_tab() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `window` 放在发出请求的终端所在的容器：请求方在主编辑区终端时，即使当前活动的是面板终端，
+/// 新标签仍进入主编辑区。
+#[test]
+fn window_request_uses_the_requesting_terminal_container() {
+    let (mut app, dir) = setup("external-origin");
+    let editor_tab = normal_tab(&mut app, &dir);
+    app.move_terminal_to_editor();
+    let _log = app.attach_recording_helper(&dir);
+    app.new_terminal_tab();
+    app.relayout();
+    assert!(!app.terminal_in_editor(), "面板终端成为当前终端");
+    let before = app.editor.documents.len();
+    let mut request = request(&dir, TerminalMode::Window);
+    request.origin = Some(editor_tab);
+    app.open_terminal_request(request);
+    app.relayout();
+    assert_eq!(app.editor.documents.len(), before + 1, "新标签进入主编辑区");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 普通标签随现场保存，外部启动的标签排除在外。
 #[test]
 fn session_excludes_external_terminals() {
     let (mut app, dir) = setup("external-session");
     normal_tab(&mut app, &dir);
     let _log = app.attach_recording_helper(&dir);
-    app.open_terminal_request(request(&dir, crate::instance::TerminalMode::Window));
+    app.open_terminal_request(request(&dir, TerminalMode::Window));
     app.relayout();
     let session = app.terminal_session_with_tabs(&[]).expect("普通标签应保存");
     assert_eq!(session.tabs.len(), 1);
     assert_eq!(session.tabs[0], dir);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 外部启动的终端不加载项目里的 Python 环境，也不弹出询问。
+#[test]
+fn external_terminal_skips_python_environment() {
+    let (mut app, dir) = setup("external-python");
+    std::fs::create_dir_all(dir.join(".venv")).unwrap();
+    std::fs::write(dir.join(".venv").join("pyvenv.cfg"), "").unwrap();
+    let log = app.attach_recording_helper(&dir);
+    app.open_terminal_request(request(&dir, TerminalMode::Window));
+    app.relayout();
+    let tab = app.terminal.tab().unwrap();
+    let sent = app.sent_to_helper(&log);
+    let ToHelper::Spawn { env, .. } = spawn_of(&sent, tab.id) else {
+        unreachable!();
+    };
+    assert!(env.contains(&(b"WINC_PYTHON".to_vec(), b"0".to_vec())));
     let _ = std::fs::remove_dir_all(dir);
 }

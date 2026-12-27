@@ -979,16 +979,22 @@ impl Winc {
         launch: crate::instance::Launch,
         answer: std::sync::mpsc::Sender<bool>,
     ) {
+        // 终端请求只交给主编辑窗口（独立的设置窗口没有终端面板）；正在退出或找不到主编辑窗口时
+        // 拒收。
+        if let Some(request) = launch.terminal {
+            let target = self.recent_editor_key(false);
+            if self.quitting.is_some() || target.is_none() || answer.send(true).is_err() {
+                let _ = answer.send(false);
+                return;
+            }
+            if let Some(app) = target.and_then(|key| self.by_key(key)) {
+                app.open_terminal_request(request);
+            }
+            return;
+        }
         // 答复发不出去：新进程等不及，已经自己打开了。
         if self.quitting.is_some() || answer.send(true).is_err() {
             let _ = answer.send(false);
-            return;
-        }
-        if let Some(request) = launch.terminal {
-            // 多窗口时沿用当前活动窗口的路由。
-            if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
-                app.open_terminal_request(request);
-            }
             return;
         }
         if !launch.folders.is_empty() {

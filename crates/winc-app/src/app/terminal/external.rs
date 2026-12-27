@@ -8,7 +8,7 @@ use winc_pty::protocol::Size;
 
 impl App {
     /// 处理外部终端启动请求：直接以给定的程序和参数启动，不经过交互式 shell。
-    pub(crate) fn open_terminal_request(&mut self, request: crate::instance::Terminal) {
+    pub(crate) fn open_terminal_request(&mut self, request: crate::cli::TerminalRequest) {
         if !self.terminal_enabled() {
             return;
         }
@@ -30,39 +30,45 @@ impl App {
                 .collect(),
             external: true,
         };
-        let cwd = launch.cwd.clone();
         let name = request.name.unwrap_or_default();
         let focus = request.focus;
         let split = match request.mode {
-            crate::instance::TerminalMode::Split => self
+            crate::cli::TerminalMode::Split => self
                 .terminal
                 .tab()
                 .filter(|tab| tab.ended.is_none())
                 .map(|tab| tab.id),
-            crate::instance::TerminalMode::Window => None,
+            crate::cli::TerminalMode::Window => None,
         };
         if let Some(into) = split {
             let group = self
                 .terminal
                 .group_of(into)
                 .unwrap_or(self.terminal.group_at);
-            self.queue_external_terminal(cwd, launch, name, focus, Some(into), None, group);
+            self.queue_external_terminal(launch, name, focus, Some(into), None, group);
             if focus {
                 self.set_focus(Focus::Terminal);
             }
             return;
         }
-        if self.terminal_in_editor() {
+        // `window` 放在请求方终端所在的终端容器；找不到请求方（没有窗格编号或已关闭）时，
+        // 按当前活动终端所在的容器放置。
+        let origin = request.origin.and_then(|id| self.terminal.group_of(id));
+        let editor = match origin {
+            Some(group) => self.terminal.editor_at(group).is_some(),
+            None => self.terminal_in_editor(),
+        };
+        if editor {
             let drop = TabDrop::Into {
                 pane: self.editor.panes.focused,
                 at: None,
             };
             let size = self.editor_terminal_size();
             let group = self.ensure_terminal_panel_group();
-            self.queue_external_terminal(cwd, launch, name, focus, None, Some((drop, size)), group);
+            self.queue_external_terminal(launch, name, focus, None, Some((drop, size)), group);
             return;
         }
-        let group = self.terminal.group_at;
+        let group = origin.unwrap_or(self.terminal.group_at);
         let dock = self.terminal.group_dock(group);
         self.reveal_terminal_dock(dock);
         self.set_dock_open(dock, true);
@@ -72,17 +78,18 @@ impl App {
         if self.terminal.height <= 0.0 {
             self.terminal.height = DEFAULT_HEIGHT;
         }
-        self.queue_external_terminal(cwd, launch, name, focus, None, None, group);
+        if focus && group != self.terminal.group_at {
+            self.focus_terminal_group(group);
+        }
+        self.queue_external_terminal(launch, name, focus, None, None, group);
         if focus {
             self.set_focus(Focus::Terminal);
         }
     }
 
     /// 把一个外部启动的终端排进待建队列。
-    #[allow(clippy::too_many_arguments)]
     fn queue_external_terminal(
         &mut self,
-        cwd: Vec<u8>,
         launch: Launch,
         name: String,
         focus: bool,
@@ -90,6 +97,7 @@ impl App {
         editor: Option<(TabDrop, Size)>,
         group: usize,
     ) {
+        let cwd = launch.cwd.clone();
         let t = &mut self.terminal;
         t.want_shells.resize(t.want.len(), None);
         t.want_shells.push(None);

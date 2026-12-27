@@ -311,18 +311,23 @@ impl TerminalPanel {
         self.groups.len() != before
     }
 
-    /// 把标签 `tab` 放进第 `at` 栏的第 `slot` 个位置（`None` 是最后），并让那一栏看它。没有
-    /// 这一栏时先加上。
-    pub(crate) fn place_tab(&mut self, at: usize, tab: TermTab, slot: Option<usize>) {
+    /// 返回第 `at` 栏的标签和正在看的标签；这一栏还没有时先加上空白的一栏。
+    fn group_column_mut(&mut self, at: usize) -> (&mut Vec<TermTab>, &mut usize) {
         while at >= self.group_count() {
             let n = self.group_count();
             self.insert_group(n, Dock::Primary);
         }
-        let editor = self.editor_at(at).is_some();
-        let (tabs, active) = match self.groups.get_mut(at) {
+        match self.groups.get_mut(at) {
             Some(group) if at != self.group_at => (&mut group.tabs, &mut group.active),
             _ => (&mut self.tabs, &mut self.active),
-        };
+        }
+    }
+
+    /// 把标签 `tab` 放进第 `at` 栏的第 `slot` 个位置（`None` 是最后），并让那一栏看它。没有
+    /// 这一栏时先加上。
+    pub(crate) fn place_tab(&mut self, at: usize, tab: TermTab, slot: Option<usize>) {
+        let editor = self.editor_at(at).is_some();
+        let (tabs, active) = self.group_column_mut(at);
         if editor && !tabs.is_empty() {
             super::insert_pane(tabs, 0, tab, true);
             *active = 0;
@@ -335,14 +340,7 @@ impl TerminalPanel {
 
     /// 把标签 `tab` 放进第 `at` 栏末尾，不切换正在看的标签；这一栏原来没有标签时显示新标签。
     pub(crate) fn place_tab_background(&mut self, at: usize, tab: TermTab) {
-        while at >= self.group_count() {
-            let n = self.group_count();
-            self.insert_group(n, Dock::Primary);
-        }
-        let (tabs, active) = match self.groups.get_mut(at) {
-            Some(group) if at != self.group_at => (&mut group.tabs, &mut group.active),
-            _ => (&mut self.tabs, &mut self.active),
-        };
+        let (tabs, active) = self.group_column_mut(at);
         let empty = tabs.is_empty();
         tabs.push(tab);
         if empty {

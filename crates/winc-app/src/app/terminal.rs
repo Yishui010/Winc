@@ -63,7 +63,7 @@ pub(crate) use docks::{Dock, DockState};
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) use editor::shell_quote;
 pub(crate) use find::{FIND_OPTIONS_MIN, FindPart, TermFind};
-pub(crate) use helper::TERMINAL_ENV;
+pub(crate) use helper::{PANE_ENV, TERMINAL_ENV};
 pub(crate) use link::TermLink;
 pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -251,8 +251,7 @@ pub(crate) struct TerminalPanel {
     want_names: Vec<String>,
     /// `want` 里各标签的 shell，和 `want` 一一对应；`None` 或数量不足的部分用默认 shell。
     pub want_shells: Vec<Option<String>>,
-    /// `want` 里各标签建好以后是否把焦点移过去，和 `want` 一一对应；`None` 或数量不足的部分
-    /// 移过去。
+    /// `want` 里各标签建好以后是否把焦点移过去，和 `want` 一一对应；数量不足的部分移过去。
     pub want_focus: Vec<bool>,
     /// `want` 里各标签上次保存最近输出的文件名（恢复现场时），和 `want` 一一对应：建标签时先
     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
@@ -522,14 +521,15 @@ pub(crate) fn put_group(tabs: &mut Vec<TermTab>, index: usize, mut all: Vec<Term
     tabs.insert(index, focused);
 }
 
-/// 把拆分出的终端 `tab` 排进 `tabs` 的第 `index` 个标签：排在前台终端的后面并成为前台。
+/// 把拆分出的终端 `tab` 排进 `tabs` 的第 `index` 个标签：排在前台终端的后面；`activate` 为真时
+/// 新终端成为前台，否则保持原来的前台终端。
 ///
 /// 拆分后各终端平分，之前拖动过的大小不再保留。
-pub(crate) fn insert_pane(tabs: &mut Vec<TermTab>, index: usize, tab: TermTab, front: bool) {
+pub(crate) fn insert_pane(tabs: &mut Vec<TermTab>, index: usize, tab: TermTab, activate: bool) {
     let (mut all, at) = take_group(tabs, index);
     all.insert(at + 1, tab);
     all.iter_mut().for_each(|pane| pane.share = 1.0);
-    put_group(tabs, index, all, if front { at + 1 } else { at });
+    put_group(tabs, index, all, if activate { at + 1 } else { at });
 }
 
 /// 面板标签栏的高度（逻辑像素）：`card` 从顶栏那一行开始时（面板在右边）用 `TOP_BAR`，

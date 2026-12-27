@@ -1165,6 +1165,10 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     const SCRIPT_VARS: &[&[u8]] = &[b"WINC_PROMPT", b"WINC_PYTHON", b"WINC_PYTHON_ENV"];
     // 开出终端的应用的地址，终端中的 `winc --wait` 据此交给它打开。
     const OWNER: &[u8] = b"WINC_TERMINAL";
+    // 当前终端窗格的编号和开出它的 Winc 可执行文件：终端中的程序发起外部终端启动请求时据此
+    // 找到请求方窗格和要调用的 Winc。
+    const PANE: &[u8] = b"WINC_PANE_ID";
+    const CLI: &[u8] = b"WINC_CLI";
     // 连接终端里 `ssh` 的 askpass 端点：由开出终端的窗口为本终端的 `ssh` 设置，答复经窗口的
     // 询问表单。一般的终端进程得不到它（开终端的程序会滤掉继承来的值）。
     const ASKPASS: &[u8] = b"WINC_GIT_ASKPASS";
@@ -1176,7 +1180,8 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     ];
     let mut env: Vec<_> = env
         .into_iter()
-        // winc 自己用的变量不给 shell；`OWNER` 和 `SCRIPT_VARS` 除外，后者由集成脚本读完即删除。
+        // winc 自己用的变量不给 shell；`OWNER`、`PANE`、`CLI` 和 `SCRIPT_VARS` 除外，后者由
+        // 集成脚本读完即删除。
         .filter(|(key, _)| {
             !REPLACED.contains(&&key[..])
                 && !SESSION.contains(&&key[..])
@@ -1184,6 +1189,8 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
                 && (!key.starts_with(b"WINC_")
                     || SCRIPT_VARS.contains(&&key[..])
                     || key == OWNER
+                    || key == PANE
+                    || key == CLI
                     || key == ASKPASS)
         })
         .collect();

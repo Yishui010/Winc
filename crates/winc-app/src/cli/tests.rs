@@ -267,6 +267,7 @@ fn terminal_options_parse_structured_request() {
             cwd: std::env::current_dir().unwrap().join("sub/dir"),
             focus: true,
             name: Some("omp fork".to_owned()),
+            origin: None,
             set: vec![
                 ("A".to_owned(), "B".to_owned()),
                 ("X".to_owned(), "Y=Z".to_owned()),

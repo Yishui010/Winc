@@ -92,7 +92,7 @@ impl App {
     }
 
     /// 返回各个待建标签怎样加载 Python 环境；有环境尚未询问过时弹出提示并返回 `None`，回答之后
-    /// 再建。
+    /// 再建。外部终端启动请求开的终端直接运行程序，不加载 Python 环境，也不为它询问。
     ///
     /// 用户为项目选择过解释器时，打开的目录中的终端加载它所在的环境，不再询问。否则看启动目录中
     /// 的 `.venv`、`venv`：环境里的程序排在 `PATH` 最前，会先于系统中的同名命令运行，因此每个环境
@@ -108,7 +108,17 @@ impl App {
         }
         let root = self.terminal_cwd();
         let mut choices = Vec::with_capacity(count);
-        for want in &self.terminal.want {
+        for (i, want) in self.terminal.want.iter().enumerate() {
+            if self
+                .terminal
+                .want_launch
+                .get(i)
+                .and_then(Option::as_ref)
+                .is_some_and(|launch| launch.external)
+            {
+                choices.push(TermPython::Off);
+                continue;
+            }
             let dir = bytes_path(if want.is_empty() { &root } else { want });
             // 没有打开目录时终端从用户的家目录启动，那里的环境是用户自己的，不询问。
             if dir.as_os_str().is_empty() {

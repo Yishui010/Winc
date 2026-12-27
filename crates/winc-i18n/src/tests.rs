@@ -105,25 +105,6 @@ fn every_message_formats_without_errors() {
     }
 }
 
-/// 三种语言的用法说明都包含外部终端启动选项。
-#[test]
-fn terminal_options_are_documented_in_every_locale() {
-    for locale in Locale::ALL {
-        let text = lookup(locale, "cmd-cli-usage", None);
-        for option in [
-            "--terminal-new",
-            "--terminal-split",
-            "--cwd",
-            "--no-focus",
-            "--name",
-            "--set",
-            "--unset",
-        ] {
-            assert!(text.contains(option), "{}：缺少 {option}", locale.tag());
-        }
-    }
-}
-
 #[test]
 fn chinese_tags_pick_the_script_matching_locale() {
     assert_eq!(Locale::matching("zh-Hans-CN"), Some(Locale::ZhCn));

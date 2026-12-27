@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use winc_editor::goto::TargetPos;
 
-use crate::cli::{Diff, Merge, Target};
+use crate::cli::{Diff, Merge, Target, TerminalMode, TerminalRequest};
 
 /// 消息的第一行：协议名和版本。第 1 版不带激活令牌。
 const HELLO: &str = "winc-open 1\n";
@@ -59,15 +59,6 @@ impl Handoff {
     }
 }
 
-/// 外部终端启动请求新建标签还是拆分窗格。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalMode {
-    /// 在发出请求的终端所在的终端容器新建终端标签。
-    Window,
-    /// 拆分当前活动终端标签。
-    Split,
-}
-
 /// 新启动的 winc 交来的内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Launch {
@@ -84,28 +75,7 @@ pub struct Launch {
     /// 新进程要等 `targets` 的标签全部关闭（`--wait`）：对方收下后保持连接，关闭后才断开。
     pub wait: bool,
     /// 由终端内运行的程序发起的请求：新建终端标签或拆分终端窗格。
-    pub terminal: Option<Terminal>,
-}
-
-/// 由终端内运行的程序发起的外部终端启动请求。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Terminal {
-    /// 新建标签还是拆分窗格。
-    pub mode: TerminalMode,
-    /// 工作目录的绝对路径。
-    pub cwd: PathBuf,
-    /// 要运行的程序。
-    pub program: OsString,
-    /// 传给程序的参数。
-    pub args: Vec<OsString>,
-    /// 覆盖或新增的环境变量。
-    pub set: Vec<(String, String)>,
-    /// 要删除的环境变量。
-    pub unset: Vec<String>,
-    /// 新标签的初始名称。
-    pub name: Option<String>,
-    /// 是否把焦点移到新终端。
-    pub focus: bool,
+    pub terminal: Option<TerminalRequest>,
 }
 
 /// Wayland 合成器交给新进程的激活令牌所在的环境变量。
@@ -407,6 +377,8 @@ fn encode(launch: &Launch) -> Vec<u8> {
                 field(b"");
             }
         }
+        let origin = terminal.origin.map(|id| id.to_string()).unwrap_or_default();
+        field(origin.as_bytes());
         field(terminal.args.len().to_string().as_bytes());
         for arg in &terminal.args {
             field(arg.as_encoded_bytes());
@@ -535,7 +507,7 @@ fn decode_items(body: &[u8], ranged: bool, terminal: bool) -> Option<Launch> {
 }
 
 /// 解码 `terminal` 项的各个字段；格式不对时返回 `None`。
-fn decode_terminal<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Terminal> {
+fn decode_terminal<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<TerminalRequest> {
     let mode = match fields.next()? {
         b"window" => TerminalMode::Window,
         b"split" => TerminalMode::Split,
@@ -559,6 +531,11 @@ fn decode_terminal<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Te
         false if name_field.is_empty() => None,
         false => return None,
     };
+    let origin_field = fields.next()?;
+    let origin = match origin_field.is_empty() {
+        true => None,
+        false => Some(std::str::from_utf8(origin_field).ok()?.parse().ok()?),
+    };
     let count = |fields: &mut dyn Iterator<Item = &'a [u8]>| -> Option<usize> {
         std::str::from_utf8(fields.next()?).ok()?.parse().ok()
     };
@@ -579,15 +556,16 @@ fn decode_terminal<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Te
     for _ in 0..n {
         unset.push(std::str::from_utf8(fields.next()?).ok()?.to_owned());
     }
-    Some(Terminal {
+    Some(TerminalRequest {
         mode,
         cwd,
-        program,
-        args,
+        focus,
+        name,
+        origin,
         set,
         unset,
-        name,
-        focus,
+        program,
+        args,
     })
 }
 

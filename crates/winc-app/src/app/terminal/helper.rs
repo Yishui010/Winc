@@ -532,10 +532,10 @@ impl App {
         let size = self.terminal_size();
         let slack = self.terminal_slack();
         // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。只开后台标签时不失焦。
-        let focuses_focus = self.terminal.want.is_empty()
+        let any_new_focuses = self.terminal.want.is_empty()
             || (0..self.terminal.want.len())
                 .any(|i| self.terminal.want_focus.get(i).copied().unwrap_or(true));
-        if self.terminal.error.is_none() && waiting && focuses_focus {
+        if self.terminal.error.is_none() && waiting && any_new_focuses {
             self.blur_terminal_tab();
         }
         let geometry = if waiting {
@@ -648,12 +648,9 @@ impl App {
                 });
                 let mut env = environment(prompt, &python, git_editor);
                 apply_agent(&mut env);
-                env.retain(|(name, _)| !launch.env_remove.contains(name));
-                // 连接终端的 ssh 经本窗口的 askpass 端点询问密码：覆盖继承的同名变量。
-                for (key, _) in &launch.env {
-                    env.retain(|(name, _)| name != key);
-                }
-                env.extend(launch.env.iter().cloned());
+                // 连接终端的 ssh 经本窗口的 askpass 端点询问密码：覆盖继承的同名变量；外部终端
+                // 启动请求的 `--unset`/`--set` 也在这里应用。窗格编号在最后写入，不能被覆盖。
+                apply_launch_env(&mut env, &launch, cfg!(windows), id);
                 // 外部终端启动请求直接运行程序，不注入 shell 集成脚本。
                 let scripts = match launch.external {
                     true => None,
@@ -760,6 +757,7 @@ impl App {
                 }
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
+                set_pane_env(&mut start.env, id, cfg!(windows));
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -1432,10 +1430,14 @@ pub(super) fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
 /// 应用里打开文件。
 pub(crate) const TERMINAL_ENV: &str = "WINC_TERMINAL";
 
+/// 当前终端窗格在主程序中的编号：外部终端启动请求据此找到请求方所在的终端容器。
+pub(crate) const PANE_ENV: &str = "WINC_PANE_ID";
+
 /// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
 /// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用。
-/// `WINC_CLI` 指向当前 Winc 可执行文件的绝对路径（见 [`TERMINAL_ENV`]）。
+/// `WINC_CLI` 指向当前 Winc 可执行文件的绝对路径（见 [`TERMINAL_ENV`]）；每个终端窗格另有
+/// 自己的 `WINC_PANE_ID`，见 [`PANE_ENV`]。
 pub(super) fn environment(
     prompt: bool,
     python: &TermPython,
@@ -1447,6 +1449,7 @@ pub(super) fn environment(
         "WINC_PYTHON_ENV",
         TERMINAL_ENV,
         "WINC_CLI",
+        PANE_ENV,
         // 只有连接终端的 `ssh` 需要它（见 `open_connection_terminal`）：继承来的端点不给
         // 普通终端的进程。
         "WINC_GIT_ASKPASS",
@@ -1493,6 +1496,45 @@ pub(super) fn environment(
     env
 }
 
+/// 判断两个环境变量名在 `windows` 上是否是同一个：Windows 上不区分大小写。
+fn env_name_eq(left: &[u8], right: &[u8], windows: bool) -> bool {
+    if windows {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+/// 把环境变量 `key` 设为 `value`，替换已有的同名项。
+fn set_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, key: &[u8], value: Vec<u8>, windows: bool) {
+    env.retain(|(name, _)| !env_name_eq(name, key, windows));
+    env.push((key.to_vec(), value));
+}
+
+/// 把终端窗格 `id` 的编号写进 `env`。
+fn set_pane_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, id: u16, windows: bool) {
+    set_env(
+        env,
+        PANE_ENV.as_bytes(),
+        id.to_string().into_bytes(),
+        windows,
+    );
+}
+
+/// 把启动方式 `launch` 的环境删除项和覆盖项应用到 `env`，最后写入当前终端窗格的编号。
+fn apply_launch_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, launch: &Launch, windows: bool, pane: u16) {
+    env.retain(|(name, _)| {
+        !launch
+            .env_remove
+            .iter()
+            .any(|key| env_name_eq(name, key, windows))
+    });
+    for (key, value) in &launch.env {
+        set_env(env, key, value.clone(), windows);
+    }
+    set_pane_env(env, pane, windows);
+}
+
 /// 运行配置可能在登录环境就绪前就已排队，向辅助进程发送时才补上套接字。
 fn apply_agent(env: &mut Vec<(Vec<u8>, Vec<u8>)>) {
     if let Some(socket) = winc_backend::remote::agent_socket() {
@@ -1537,6 +1579,9 @@ pub(super) fn bytes_path(bytes: &[u8]) -> PathBuf {
 pub(super) fn bytes_path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
+
+#[cfg(test)]
+mod env_tests;
 
 // 测试用 sh 脚本冒充辅助进程。
 #[cfg(all(test, unix))]

@@ -77,6 +77,8 @@ pub struct TerminalRequest {
     pub focus: bool,
     /// 新标签的初始名称。
     pub name: Option<String>,
+    /// 发出请求的终端窗格编号（`WINC_PANE_ID`）；命令行不给出，由运行入口补上。
+    pub origin: Option<u16>,
     /// 环境变量的覆盖或新增项（`--set K=V`）。
     pub set: Vec<(String, String)>,
     /// 要删除的环境变量名（`--unset K`）。
@@ -387,6 +389,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             cwd,
             focus: terminal_focus,
             name: terminal_name,
+            origin: None,
             set: terminal_set,
             unset: terminal_unset,
             program,

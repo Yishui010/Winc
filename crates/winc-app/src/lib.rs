@@ -650,28 +650,19 @@ fn hand_over(
 /// 把终端请求交给 [`app::terminal::TERMINAL_ENV`] 指向的当前 Winc 进程，返回退出码。
 ///
 /// 没有该地址或目标不可达时不回退到整个应用的通道：错误写到标准错误并返回非零退出码。
-fn terminal_request(request: cli::TerminalRequest) -> i32 {
+fn terminal_request(mut request: cli::TerminalRequest) -> i32 {
     let Some(address) =
         std::env::var_os(app::terminal::TERMINAL_ENV).filter(|address| !address.is_empty())
     else {
         eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-no-app"));
         return 1;
     };
-    let mode = match request.mode {
-        cli::TerminalMode::Window => instance::TerminalMode::Window,
-        cli::TerminalMode::Split => instance::TerminalMode::Split,
-    };
+    // 请求方所在的终端窗格；不在终端中运行或没有该变量时按当前活动终端处理。
+    request.origin = std::env::var(app::terminal::PANE_ENV)
+        .ok()
+        .and_then(|id| id.parse().ok());
     let launch = instance::Launch {
-        terminal: Some(instance::Terminal {
-            mode,
-            cwd: request.cwd,
-            program: request.program,
-            args: request.args,
-            set: request.set,
-            unset: request.unset,
-            name: request.name,
-            focus: request.focus,
-        }),
+        terminal: Some(request),
         ..Default::default()
     };
     match instance::forward_to(Path::new(&address), &launch) {

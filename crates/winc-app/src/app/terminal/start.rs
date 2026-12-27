@@ -42,11 +42,11 @@ impl App {
             .find(crate::app::remote::shell_pending)
     }
 
-    /// 是否开着终端，且都没有输入过内容、没有运行配置。
+    /// 是否开着终端，且都没有输入过内容、没有运行配置、没有外部启动的终端。
     pub(in crate::app) fn terminals_untouched(&self) -> bool {
         let t = &self.terminal;
         let mut panes = t.all_tabs().flat_map(TermTab::panes);
-        t.tab_count() > 0 && panes.all(|tab| !tab.typed && tab.run.is_none())
+        t.tab_count() > 0 && panes.all(|tab| !tab.typed && tab.run.is_none() && !tab.external)
     }
 
     /// 打开的目录。没有打开目录时为空，表示用户主目录（辅助进程按空路径处理）。

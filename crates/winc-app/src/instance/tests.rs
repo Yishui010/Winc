@@ -163,30 +163,37 @@ fn oversized_messages_are_dropped() {
     drop(listener);
 }
 
-fn terminal_sample() -> Terminal {
-    Terminal {
+fn terminal_sample() -> TerminalRequest {
+    TerminalRequest {
         mode: TerminalMode::Split,
         cwd: PathBuf::from("/p/项目"),
-        program: OsString::from("omp"),
-        args: vec![OsString::from("--fork"), OsString::from("a b")],
+        focus: false,
+        name: Some("omp fork".to_owned()),
+        origin: Some(7),
         set: vec![("A".to_owned(), "B=C".to_owned())],
         unset: vec!["C".to_owned()],
-        name: Some("omp fork".to_owned()),
-        focus: false,
+        program: OsString::from("omp"),
+        args: vec![OsString::from("--fork"), OsString::from("a b")],
     }
 }
 
 /// 第 6 版终端请求编解码往返；不含终端请求的消息仍按第 1 至 5 版发送。
 #[test]
 fn terminal_messages_round_trip_and_older_versions_are_unchanged() {
-    for (focus, name, mode) in [
-        (true, None, TerminalMode::Window),
-        (false, Some("omp fork".to_owned()), TerminalMode::Split),
+    for (focus, name, mode, origin) in [
+        (true, None, TerminalMode::Window, None),
+        (
+            false,
+            Some("omp fork".to_owned()),
+            TerminalMode::Split,
+            Some(7),
+        ),
     ] {
-        let terminal = Terminal {
+        let terminal = TerminalRequest {
             focus,
             name,
             mode,
+            origin,
             ..terminal_sample()
         };
         let launch = Launch {
