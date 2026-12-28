@@ -81,8 +81,7 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
     let mut limit = None;
     let mut terminal = None;
     let mut command = None;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
+    for arg in args {
         let Some(text) = arg.to_str() else {
             return Err(t!(
                 "cmd-cli-orca-extra-argument",
@@ -92,9 +91,24 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
         if text == "--json" || (verb == Verb::Create && text == "--focus") {
             continue;
         }
-        let (name, inline) = match text.split_once('=') {
-            Some((name, value)) => (name, Some(value.to_owned())),
-            None => (text, None),
+        let (name, value) = match text.split_once('=') {
+            Some((name, value)) => (name, value),
+            None => {
+                if !text.starts_with('-') {
+                    return Err(t!("cmd-cli-orca-extra-argument", arg = text));
+                }
+                let takes_value = matches!(
+                    (verb, text),
+                    (Verb::List, "--worktree" | "--limit")
+                        | (Verb::Split, "--terminal" | "--direction" | "--command")
+                        | (Verb::Create, "--worktree" | "--title" | "--command")
+                );
+                return Err(if takes_value {
+                    t!("cmd-cli-terminal-needs-value", option = text)
+                } else {
+                    t!("cmd-cli-unknown-option", flag = text)
+                });
+            }
         };
         let allowed = matches!(
             (verb, name),
@@ -103,28 +117,13 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
                 | (Verb::Create, "--worktree" | "--title" | "--command")
         );
         if !allowed {
-            return Err(if name.starts_with("--") {
-                t!("cmd-cli-unknown-option", flag = name)
-            } else {
-                t!("cmd-cli-orca-extra-argument", arg = text)
-            });
+            return Err(t!("cmd-cli-unknown-option", flag = name));
         }
-        let value = match inline {
-            Some(value) => value,
-            None => {
-                let Some(next) = args.next() else {
-                    return Err(t!("cmd-cli-terminal-needs-value", option = name));
-                };
-                next.to_str()
-                    .ok_or_else(|| t!("cmd-cli-orca-extra-argument", arg = next.to_string_lossy()))?
-                    .to_owned()
-            }
-        };
         if value.is_empty() {
             return Err(t!("cmd-cli-terminal-needs-value", option = name));
         }
         match name {
-            "--worktree" => worktree = Some(value),
+            "--worktree" => worktree = Some(value.to_owned()),
             "--limit" => {
                 if !value.bytes().all(|byte| byte.is_ascii_digit()) {
                     return Err(t!("cmd-cli-orca-limit").to_owned());
@@ -134,10 +133,10 @@ fn parse_verb(verb: Verb, args: &[OsString]) -> Result<Command, String> {
                     .map_err(|_| t!("cmd-cli-orca-limit").to_owned())?;
                 limit = Some(parsed);
             }
-            "--terminal" => terminal = Some(value),
+            "--terminal" => terminal = Some(value.to_owned()),
             // Winc 按停靠位置决定拆分方向；接受并忽略。
             "--direction" | "--title" => {}
-            "--command" => command = Some(value),
+            "--command" => command = Some(value.to_owned()),
             _ => unreachable!("已检查选项是否适用于这个子命令"),
         }
     }
@@ -294,17 +293,20 @@ fn json_quoted(text: &str) -> String {
     out
 }
 
+/// 兼容层受理请求后返回的占位句柄：外部终端启动接口不回传新窗格编号，而 omp 只要求非空字符串。
+const CREATED_HANDLE: &str = "winc:new";
+
 fn split_success_json() -> String {
     format!(
         "{{\"ok\":true,\"result\":{{\"split\":{{\"handle\":{}}}}}}}",
-        json_quoted("winc:new")
+        json_quoted(CREATED_HANDLE)
     )
 }
 
 fn create_success_json() -> String {
     format!(
         "{{\"ok\":true,\"result\":{{\"terminal\":{{\"handle\":{}}}}}}}",
-        json_quoted("winc:new")
+        json_quoted(CREATED_HANDLE)
     )
 }
 
@@ -425,10 +427,10 @@ fn parse_command(input: &str) -> Result<ParsedCommand, String> {
                 at += 2;
             } else if word.starts_with('-') {
                 return Err(command_error());
-            } else if let Some((name, value)) = word
-                .split_once('=')
-                .filter(|(name, _)| valid_env_name(name))
-            {
+            } else if let Some((name, value)) = word.split_once('=') {
+                if !valid_env_name(name) {
+                    return Err(command_error());
+                }
                 set.push((name.to_owned(), value.to_owned()));
                 at += 1;
             } else {

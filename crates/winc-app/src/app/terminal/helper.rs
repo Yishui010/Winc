@@ -1443,6 +1443,7 @@ pub(crate) const PANE_ENV: &str = "WINC_PANE_ID";
 const ORCA_WORKTREE_ID: &str = "ORCA_WORKTREE_ID";
 const ORCA_PANE_KEY: &str = "ORCA_PANE_KEY";
 const ORCA_CLI_COMMAND: &str = "ORCA_CLI_COMMAND";
+const ORCA_ENV: [&str; 3] = [ORCA_WORKTREE_ID, ORCA_PANE_KEY, ORCA_CLI_COMMAND];
 
 /// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
@@ -1461,16 +1462,15 @@ pub(super) fn environment(
         TERMINAL_ENV,
         "WINC_CLI",
         PANE_ENV,
-        ORCA_WORKTREE_ID,
-        ORCA_PANE_KEY,
-        ORCA_CLI_COMMAND,
         // 只有连接终端的 `ssh` 需要它（见 `open_connection_terminal`）：继承来的端点不给
         // 普通终端的进程。
         "WINC_GIT_ASKPASS",
     ];
     let editor = git_editor.then(editor_command).flatten();
     let mut env: Vec<_> = std::env::vars_os()
-        .filter(|(k, _)| !ours.iter().any(|name| k == name))
+        .filter(|(k, _)| {
+            !ours.iter().any(|name| k == name) && !ORCA_ENV.iter().any(|name| k == name)
+        })
         .filter(|(k, _)| editor.is_none() || k != "GIT_EDITOR")
         .map(|(k, v)| (os_bytes(&k), os_bytes(&v)))
         .collect();
@@ -1478,8 +1478,8 @@ pub(super) fn environment(
         let address = os_bytes(address.as_os_str());
         env.push((TERMINAL_ENV.as_bytes().to_vec(), address));
     }
-    if let Ok(program) = std::env::current_exe() {
-        env.push((b"WINC_CLI".to_vec(), os_bytes(program.as_os_str())));
+    if let Some(program) = cli_env() {
+        env.push((b"WINC_CLI".to_vec(), program.to_vec()));
     }
     if let Some(editor) = editor {
         env.push((b"GIT_EDITOR".to_vec(), editor.into_bytes()));
@@ -1535,9 +1535,20 @@ fn set_pane_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, id: u16, windows: bool) {
     );
 }
 
+/// 当前 Winc 可执行文件的路径：终端环境里的 `WINC_CLI` 与 `ORCA_CLI_COMMAND` 共用，只解析一次，
+/// 两个变量不会一边有值一边没有。
+fn cli_env() -> Option<&'static [u8]> {
+    static CLI: std::sync::LazyLock<Option<Vec<u8>>> = std::sync::LazyLock::new(|| {
+        std::env::current_exe()
+            .ok()
+            .map(|program| os_bytes(program.as_os_str()))
+    });
+    CLI.as_deref()
+}
+
 /// 把 Orca 兼容层的三个变量写进 `env`：工作区、当前窗格（`<窗格编号>:0`）和当前 Winc 可执行
 /// 文件。覆盖环境里已有的同名值。
-pub(super) fn apply_orca_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, pane: u16, windows: bool) {
+fn apply_orca_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, pane: u16, windows: bool) {
     set_env(env, ORCA_WORKTREE_ID.as_bytes(), b"winc".to_vec(), windows);
     set_env(
         env,
@@ -1545,14 +1556,9 @@ pub(super) fn apply_orca_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, pane: u16, windo
         format!("{pane}:0").into_bytes(),
         windows,
     );
-    match std::env::current_exe() {
-        Ok(program) => set_env(
-            env,
-            ORCA_CLI_COMMAND.as_bytes(),
-            os_bytes(program.as_os_str()),
-            windows,
-        ),
-        Err(_) => env.retain(|(name, _)| !env_name_eq(name, ORCA_CLI_COMMAND.as_bytes(), windows)),
+    match cli_env() {
+        Some(program) => set_env(env, ORCA_CLI_COMMAND.as_bytes(), program.to_vec(), windows),
+        None => env.retain(|(name, _)| !env_name_eq(name, ORCA_CLI_COMMAND.as_bytes(), windows)),
     }
 }
 
@@ -1576,12 +1582,8 @@ fn apply_launch_env(
     for (key, value) in &launch.env {
         set_env(env, key, value.clone(), windows);
     }
-    for key in [
-        ORCA_WORKTREE_ID.as_bytes(),
-        ORCA_PANE_KEY.as_bytes(),
-        ORCA_CLI_COMMAND.as_bytes(),
-    ] {
-        env.retain(|(name, _)| !env_name_eq(name, key, windows));
+    for key in ORCA_ENV {
+        env.retain(|(name, _)| !env_name_eq(name, key.as_bytes(), windows));
     }
     if local {
         apply_orca_env(env, pane, windows);

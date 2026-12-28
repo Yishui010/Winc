@@ -294,10 +294,10 @@ fn split_request_targets_the_given_pane_tab() {
     assert_eq!(app.terminal.tabs.len(), 2);
     assert_eq!(app.terminal.tab().unwrap().id, second);
 
-    let mut request = request(&dir, TerminalMode::Split);
-    request.origin = Some(first);
-    assert!(app.accepts_terminal_request(&request));
-    app.open_terminal_request(request);
+    let mut split = request(&dir, TerminalMode::Split);
+    split.origin = Some(first);
+    assert!(app.accepts_terminal_request(&split));
+    app.open_terminal_request(split);
     app.relayout();
 
     assert_eq!(app.terminal.tabs.len(), 2);
