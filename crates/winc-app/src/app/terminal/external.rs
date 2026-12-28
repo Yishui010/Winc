@@ -33,11 +33,17 @@ impl App {
         let name = request.name.unwrap_or_default();
         let focus = request.focus;
         let split = match request.mode {
-            crate::cli::TerminalMode::Split => self
-                .terminal
-                .tab()
-                .filter(|tab| tab.ended.is_none())
-                .map(|tab| tab.id),
+            // 指定了要拆分的窗格就拆它所在的标签；没有指定时拆当前活动的终端标签，没有标签时
+            // 退化为新建标签。
+            crate::cli::TerminalMode::Split => request
+                .origin
+                .filter(|id| self.terminal.group_of(*id).is_some())
+                .or_else(|| {
+                    self.terminal
+                        .tab()
+                        .filter(|tab| tab.ended.is_none())
+                        .map(|tab| tab.id)
+                }),
             crate::cli::TerminalMode::Window => None,
         };
         if let Some(into) = split {
@@ -84,6 +90,16 @@ impl App {
         self.queue_external_terminal(launch, name, focus, None, None, group);
         if focus {
             self.set_focus(Focus::Terminal);
+        }
+    }
+
+    /// 终端请求能否受理：指定了要拆分的窗格时必须仍然存在。
+    pub(crate) fn accepts_terminal_request(&self, request: &crate::cli::TerminalRequest) -> bool {
+        match request.mode {
+            crate::cli::TerminalMode::Split => request
+                .origin
+                .is_none_or(|id| self.terminal.group_of(id).is_some()),
+            crate::cli::TerminalMode::Window => true,
         }
     }
 

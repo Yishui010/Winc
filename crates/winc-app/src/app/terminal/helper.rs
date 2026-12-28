@@ -649,8 +649,9 @@ impl App {
                 let mut env = environment(prompt, &python, git_editor);
                 apply_agent(&mut env);
                 // 连接终端的 ssh 经本窗口的 askpass 端点询问密码：覆盖继承的同名变量；外部终端
-                // 启动请求的 `--unset`/`--set` 也在这里应用。窗格编号在最后写入，不能被覆盖。
-                apply_launch_env(&mut env, &launch, cfg!(windows), id);
+                // 启动请求的 `--unset`/`--set` 也在这里应用。本机终端写入 Orca 兼容变量，窗格
+                // 编号在最后写入，不能被覆盖。
+                apply_launch_env(&mut env, &launch, cfg!(windows), id, host.is_none());
                 // 外部终端启动请求直接运行程序，不注入 shell 集成脚本。
                 let scripts = match launch.external {
                     true => None,
@@ -757,6 +758,9 @@ impl App {
                 }
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
+                if !winc_backend::is_remote(&start.entry.folder) {
+                    apply_orca_env(&mut start.env, id, cfg!(windows));
+                }
                 set_pane_env(&mut start.env, id, cfg!(windows));
                 client.send(&ToHelper::Spawn {
                     tab: id,
@@ -1433,6 +1437,13 @@ pub(crate) const TERMINAL_ENV: &str = "WINC_TERMINAL";
 /// 当前终端窗格在主程序中的编号：外部终端启动请求据此找到请求方所在的终端容器。
 pub(crate) const PANE_ENV: &str = "WINC_PANE_ID";
 
+/// Orca 兼容层的变量：让本机终端里运行的 omp 把 Winc 识别为 Orca 终端，从而使用内置的
+/// `/fork pane|window|tab`。三个变量都由 Winc 决定，本机终端覆盖继承来的同名值；SSH 连接终端
+/// 不注入。
+const ORCA_WORKTREE_ID: &str = "ORCA_WORKTREE_ID";
+const ORCA_PANE_KEY: &str = "ORCA_PANE_KEY";
+const ORCA_CLI_COMMAND: &str = "ORCA_CLI_COMMAND";
+
 /// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
 /// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用。
@@ -1450,6 +1461,9 @@ pub(super) fn environment(
         TERMINAL_ENV,
         "WINC_CLI",
         PANE_ENV,
+        ORCA_WORKTREE_ID,
+        ORCA_PANE_KEY,
+        ORCA_CLI_COMMAND,
         // 只有连接终端的 `ssh` 需要它（见 `open_connection_terminal`）：继承来的端点不给
         // 普通终端的进程。
         "WINC_GIT_ASKPASS",
@@ -1521,8 +1535,38 @@ fn set_pane_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, id: u16, windows: bool) {
     );
 }
 
+/// 把 Orca 兼容层的三个变量写进 `env`：工作区、当前窗格（`<窗格编号>:0`）和当前 Winc 可执行
+/// 文件。覆盖环境里已有的同名值。
+pub(super) fn apply_orca_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, pane: u16, windows: bool) {
+    set_env(env, ORCA_WORKTREE_ID.as_bytes(), b"winc".to_vec(), windows);
+    set_env(
+        env,
+        ORCA_PANE_KEY.as_bytes(),
+        format!("{pane}:0").into_bytes(),
+        windows,
+    );
+    match std::env::current_exe() {
+        Ok(program) => set_env(
+            env,
+            ORCA_CLI_COMMAND.as_bytes(),
+            os_bytes(program.as_os_str()),
+            windows,
+        ),
+        Err(_) => env.retain(|(name, _)| !env_name_eq(name, ORCA_CLI_COMMAND.as_bytes(), windows)),
+    }
+}
+
 /// 把启动方式 `launch` 的环境删除项和覆盖项应用到 `env`，最后写入当前终端窗格的编号。
-fn apply_launch_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, launch: &Launch, windows: bool, pane: u16) {
+///
+/// `local` 为真时还要写入 Orca 兼容层的变量（本机终端）；为假时（SSH 连接终端或远端主机上的
+/// 终端）清掉继承或覆盖来的同名变量，不注入。
+fn apply_launch_env(
+    env: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    launch: &Launch,
+    windows: bool,
+    pane: u16,
+    local: bool,
+) {
     env.retain(|(name, _)| {
         !launch
             .env_remove
@@ -1531,6 +1575,16 @@ fn apply_launch_env(env: &mut Vec<(Vec<u8>, Vec<u8>)>, launch: &Launch, windows:
     });
     for (key, value) in &launch.env {
         set_env(env, key, value.clone(), windows);
+    }
+    for key in [
+        ORCA_WORKTREE_ID.as_bytes(),
+        ORCA_PANE_KEY.as_bytes(),
+        ORCA_CLI_COMMAND.as_bytes(),
+    ] {
+        env.retain(|(name, _)| !env_name_eq(name, key, windows));
+    }
+    if local {
+        apply_orca_env(env, pane, windows);
     }
     set_pane_env(env, pane, windows);
 }

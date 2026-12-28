@@ -36,6 +36,37 @@ const HELLO_WAIT: &str = "winc-open 5\n";
 /// 带外部终端启动请求的消息（第 6 版）的第一行，下一行是令牌（没有时为空行）。
 const HELLO_TERMINAL: &str = "winc-open 6\n";
 
+/// 把终端请求交给当前 Winc 进程失败的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalError {
+    /// 没有 `WINC_TERMINAL`：不在 Winc 终端中运行，或终端没有该变量。
+    NoApp,
+    /// 连不上 `WINC_TERMINAL` 指向的进程。
+    Unreachable,
+    /// 对方没有受理请求（正在退出、请求无效或没有主编辑窗口等）。
+    Refused,
+}
+
+/// 把终端请求交给 [`crate::app::terminal::TERMINAL_ENV`] 指向的当前 Winc 进程。
+///
+/// 没有该地址或目标不可达时不回退到整个应用的通道。
+pub(crate) fn forward_terminal(request: TerminalRequest) -> Result<(), TerminalError> {
+    let Some(address) =
+        std::env::var_os(crate::app::terminal::TERMINAL_ENV).filter(|address| !address.is_empty())
+    else {
+        return Err(TerminalError::NoApp);
+    };
+    let launch = Launch {
+        terminal: Some(request),
+        ..Default::default()
+    };
+    match forward_to(Path::new(&address), &launch) {
+        Handoff::Accepted => Ok(()),
+        Handoff::Unreachable => Err(TerminalError::Unreachable),
+        Handoff::Refused => Err(TerminalError::Refused),
+    }
+}
+
 /// 把内容交给另一个 winc 的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handoff {

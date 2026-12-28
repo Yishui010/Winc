@@ -99,6 +99,16 @@ fn window_request_opens_tab_with_program_and_environment() {
         .find_map(|(key, value)| (key.as_slice() == b"WINC_CLI").then(|| value.clone()))
         .expect("终端环境应包含 WINC_CLI");
     assert_eq!(cli, path_bytes(&std::env::current_exe().unwrap()));
+    let value = |key: &[u8]| -> Option<Vec<u8>> {
+        env.iter()
+            .find_map(|(name, value)| (name.as_slice() == key).then(|| value.clone()))
+    };
+    assert_eq!(value(b"ORCA_WORKTREE_ID"), Some(b"winc".to_vec()));
+    assert_eq!(
+        value(b"ORCA_PANE_KEY"),
+        Some(format!("{tab_id}:0").into_bytes())
+    );
+    assert_eq!(value(b"ORCA_CLI_COMMAND"), Some(cli));
     assert!(
         sent.iter()
             .all(|message| !matches!(message, ToHelper::Input { .. }))
@@ -271,6 +281,99 @@ fn session_excludes_external_terminals() {
     let session = app.terminal_session_with_tabs(&[]).expect("普通标签应保存");
     assert_eq!(session.tabs.len(), 1);
     assert_eq!(session.tabs[0], dir);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 拆分请求指定了窗格时拆它所在的标签，而不是当前活动的其他标签。
+#[test]
+fn split_request_targets_the_given_pane_tab() {
+    let (mut app, dir) = setup("external-split-target");
+    let first = normal_tab(&mut app, &dir);
+    let second = normal_tab(&mut app, &dir);
+    let log = app.attach_recording_helper(&dir);
+    assert_eq!(app.terminal.tabs.len(), 2);
+    assert_eq!(app.terminal.tab().unwrap().id, second);
+
+    let mut request = request(&dir, TerminalMode::Split);
+    request.origin = Some(first);
+    assert!(app.accepts_terminal_request(&request));
+    app.open_terminal_request(request);
+    app.relayout();
+
+    assert_eq!(app.terminal.tabs.len(), 2);
+    let first_tab = &app.terminal.tabs[0];
+    assert_eq!(first_tab.pane_count(), 2);
+    assert!(first_tab.panes().any(|pane| pane.id == first));
+    assert!(first_tab.panes().any(|pane| pane.external));
+    let new_id = first_tab.id;
+    assert_ne!(new_id, first, "标签里前台的是新拆出的窗格");
+    let second_tab = &app.terminal.tabs[1];
+    assert_eq!(second_tab.id, second);
+    assert_eq!(second_tab.pane_count(), 1);
+    assert_eq!(app.terminal.tab().unwrap().id, new_id, "新窗格成为前台");
+    let sent = app.sent_to_helper(&log);
+    let spawned = sent
+        .iter()
+        .find_map(|message| match message {
+            ToHelper::Spawn { tab, env, .. } => Some((*tab, env)),
+            _ => None,
+        })
+        .expect("应该为新窗格发了 Spawn");
+    assert_eq!(spawned.0, new_id);
+    assert!(spawned.1.contains(&(
+        b"ORCA_PANE_KEY".to_vec(),
+        format!("{new_id}:0").into_bytes()
+    )));
+
+    // 指定不存在的窗格时请求无效；不指定时拆分当前活动标签。
+    let mut missing = request(&dir, TerminalMode::Split);
+    missing.origin = Some(9999);
+    assert!(!app.accepts_terminal_request(&missing));
+    let mut active = request(&dir, TerminalMode::Split);
+    active.origin = None;
+    assert!(app.accepts_terminal_request(&active));
+    assert!(app.accepts_terminal_request(&request(&dir, TerminalMode::Window)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// SSH 连接终端（虚拟路径指向远端主机）不注入 Orca 兼容变量，但仍写入窗格编号。
+#[test]
+fn ssh_connection_terminal_does_not_receive_orca_env() {
+    let (mut app, dir) = setup("external-ssh-env");
+    let log = app.attach_recording_helper(&dir);
+    let target = winc_backend::Target::new("me@example-host").unwrap();
+    let cwd = winc_backend::virtual_path(&target, b"/")
+        .into_os_string()
+        .into_encoded_bytes();
+    app.new_editor_terminal_ssh(
+        cwd,
+        vec!["-t".to_owned(), "example-host".to_owned()],
+        "example-host".to_owned(),
+        Vec::new(),
+    );
+    app.relayout();
+    let sent = app.sent_to_helper(&log);
+    let spawned = sent
+        .iter()
+        .find(|message| matches!(message, ToHelper::Spawn { .. }))
+        .expect("应该发了 Spawn");
+    let ToHelper::Spawn {
+        tab: tab_id, env, ..
+    } = spawned
+    else {
+        unreachable!();
+    };
+    for key in [
+        b"ORCA_WORKTREE_ID".as_slice(),
+        b"ORCA_PANE_KEY",
+        b"ORCA_CLI_COMMAND",
+    ] {
+        assert!(
+            !env.iter().any(|(name, _)| name.as_slice() == key),
+            "{key:?}"
+        );
+    }
+    assert!(env.contains(&(b"WINC_PANE_ID".to_vec(), tab_id.to_string().into_bytes())));
     let _ = std::fs::remove_dir_all(dir);
 }
 

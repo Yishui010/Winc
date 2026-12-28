@@ -116,6 +116,14 @@ pub fn run() {
         };
         std::process::exit(code);
     }
+    // omp 的 Orca 兼容层调用的隐藏子命令 `winc terminal <list|split|create>`，同样不需要窗口。
+    if let Some(command) = cli::orca::parse(std::env::args_os().skip(1)) {
+        let code = match command {
+            Ok(command) => cli::orca::run(command),
+            Err(message) => cli::orca::fail(&message),
+        };
+        std::process::exit(code);
+    }
     let mut args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(args) if args.help => {
             println!("{}", cli::usage());
@@ -651,27 +659,24 @@ fn hand_over(
 ///
 /// 没有该地址或目标不可达时不回退到整个应用的通道：错误写到标准错误并返回非零退出码。
 fn terminal_request(mut request: cli::TerminalRequest) -> i32 {
-    let Some(address) =
-        std::env::var_os(app::terminal::TERMINAL_ENV).filter(|address| !address.is_empty())
-    else {
-        eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-no-app"));
-        return 1;
-    };
-    // 请求方所在的终端窗格；不在终端中运行或没有该变量时按当前活动终端处理。
-    request.origin = std::env::var(app::terminal::PANE_ENV)
-        .ok()
-        .and_then(|id| id.parse().ok());
-    let launch = instance::Launch {
-        terminal: Some(request),
-        ..Default::default()
-    };
-    match instance::forward_to(Path::new(&address), &launch) {
-        instance::Handoff::Accepted => 0,
-        instance::Handoff::Unreachable => {
+    // 新建标签的请求方窗格决定新标签落在哪个终端容器；不在终端中运行或没有该变量时按当前
+    // 活动终端所在的容器处理。拆分默认针对当前活动终端标签，不在这里补窗格编号。
+    if request.origin.is_none() && request.mode == cli::TerminalMode::Window {
+        request.origin = std::env::var(app::terminal::PANE_ENV)
+            .ok()
+            .and_then(|id| id.parse().ok());
+    }
+    match instance::forward_terminal(request) {
+        Ok(()) => 0,
+        Err(instance::TerminalError::NoApp) => {
+            eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-no-app"));
+            1
+        }
+        Err(instance::TerminalError::Unreachable) => {
             eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-unreachable"));
             1
         }
-        instance::Handoff::Refused => {
+        Err(instance::TerminalError::Refused) => {
             eprintln!("winc: {}", winc_i18n::t!("cmd-cli-terminal-refused"));
             1
         }

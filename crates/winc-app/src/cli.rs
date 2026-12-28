@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use winc_editor::goto::{self, TargetPos};
 use winc_i18n::t;
 
+pub mod orca;
 pub mod plugin;
 
 /// 命令行上要打开的一项目录或文件。
@@ -77,7 +78,9 @@ pub struct TerminalRequest {
     pub focus: bool,
     /// 新标签的初始名称。
     pub name: Option<String>,
-    /// 发出请求的终端窗格编号（`WINC_PANE_ID`）；命令行不给出，由运行入口补上。
+    /// 相关的终端窗格编号：`window` 是发出请求的终端窗格（据此选择新建标签所在的终端容器，
+    /// 由运行入口从 `WINC_PANE_ID` 补上）；`split` 是要拆分的终端窗格（未给出时拆分当前活动的
+    /// 终端标签）。
     pub origin: Option<u16>,
     /// 环境变量的覆盖或新增项（`--set K=V`）。
     pub set: Vec<(String, String)>,
