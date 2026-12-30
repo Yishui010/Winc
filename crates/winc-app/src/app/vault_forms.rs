@@ -1,5 +1,8 @@
 //! 密码工具箱的表单动作：解锁、创建、恢复密钥、设置、备份恢复与目标/凭据编辑。
 
+use std::path::Path;
+
+use crate::app::workspace::files::Pick;
 use winc_i18n::t;
 use winc_vault::{Credential, KdfParams, Target, Vault, VaultData, VaultSession, validate_totp};
 
@@ -413,6 +416,14 @@ impl App {
         if !self.vault_persist() {
             return;
         }
+        self.pick(Pick::VaultBackup);
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：凭据库备份写入用户在本机选择的路径"
+    )]
+    pub(super) fn vault_backup_to(&mut self, path: &Path) {
         let json = match self.vault.session.as_mut().map(VaultSession::to_json) {
             Some(Ok(json)) => json,
             _ => {
@@ -421,15 +432,7 @@ impl App {
                 return;
             }
         };
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(t!("vault-backup-save-title"))
-            .set_file_name("winc-vault-backup.json")
-            .add_filter(t!("vault-backup-filter"), &["json"])
-            .save_file()
-        else {
-            return;
-        };
-        match std::fs::write(&path, json.as_bytes()) {
+        match std::fs::write(path, json.as_bytes()) {
             Ok(()) => self.vault_toast(t!("vault-backup-saved-toast")),
             Err(error) => {
                 self.vault.error = Some(t!("vault-backup-write-failed", error = error.to_string()));
@@ -438,20 +441,17 @@ impl App {
         }
     }
 
+    pub(super) fn vault_restore(&mut self) {
+        self.vault.error = None;
+        self.pick(Pick::VaultRestore);
+    }
+
     #[allow(
         clippy::disallowed_methods,
         reason = "只访问本机：读取用户在本机选择的凭据库备份"
     )]
-    pub(super) fn vault_restore(&mut self) {
-        self.vault.error = None;
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(t!("vault-backup-open-title"))
-            .add_filter(t!("vault-backup-filter"), &["json"])
-            .pick_file()
-        else {
-            return;
-        };
-        let text = match std::fs::read_to_string(&path) {
+    pub(super) fn vault_restore_from(&mut self, path: &Path) {
+        let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) => {
                 self.vault.error = Some(t!("vault-backup-read-failed", error = error.to_string()));

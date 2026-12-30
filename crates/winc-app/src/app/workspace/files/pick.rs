@@ -5,6 +5,8 @@ use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 
 /// 独立导入键位方案支持的文件扩展名（`JetBrains` XML 与 VS Code `keybindings.json`）。
 const KEYMAP_EXTENSIONS: &[&str] = &["xml", "json", "jsonc"];
+/// 凭据库备份文件的扩展名。
+const VAULT_EXTENSIONS: &[&str] = &["json"];
 
 /// 插件路径选择结果填入的位置。
 #[derive(Debug, Clone)]
@@ -50,6 +52,10 @@ pub enum Pick {
     ImportKeymapFile,
     /// 导入 VS Code 的 JSON 或 JSONC 主题文件。
     ImportTheme,
+    /// 「备份凭据库…」：选备份文件的保存位置。
+    VaultBackup,
+    /// 「从备份恢复…」：选要恢复的凭据库备份文件。
+    VaultRestore,
     /// 安装插件目录。
     PluginFolder,
     /// 登记开发插件的目录。
@@ -143,6 +149,8 @@ impl App {
             }
             Pick::SaveProject => self.project_save_place(),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
+            Pick::VaultBackup => ("winc-vault-backup.json".to_owned(), None),
+            Pick::VaultRestore => (String::new(), None),
             Pick::PluginInputFile { dir, .. } | Pick::PluginInputFolder { dir, .. } => {
                 (String::new(), dir.clone())
             }
@@ -202,6 +210,11 @@ impl App {
                     dir: None,
                     types: SETTINGS_EXTENSIONS,
                 },
+                Pick::VaultRestore => Panel::Open {
+                    files: true,
+                    dir: None,
+                    types: VAULT_EXTENSIONS,
+                },
                 Pick::ImportKeymapFile => Panel::Open {
                     files: true,
                     dir: None,
@@ -224,6 +237,11 @@ impl App {
                     name: &name,
                     dir: dir.as_deref(),
                     types: &[],
+                },
+                Pick::VaultBackup => Panel::Save {
+                    name: &name,
+                    dir: dir.as_deref(),
+                    types: VAULT_EXTENSIONS,
                 },
                 Pick::PluginInputSaveFile { .. } => Panel::Save {
                     name: &name,
@@ -329,6 +347,22 @@ impl App {
                     };
                     (choose, title)
                 }
+                Pick::VaultRestore => (
+                    Choose::Open {
+                        directory: false,
+                        dir: None,
+                        types: Some((t!("vault-backup-filter"), VAULT_EXTENSIONS)),
+                    },
+                    t!("vault-backup-open-title"),
+                ),
+                Pick::VaultBackup => (
+                    Choose::Save {
+                        name: &name,
+                        dir: None,
+                        types: Some((t!("vault-backup-filter"), VAULT_EXTENSIONS)),
+                    },
+                    t!("vault-backup-save-title"),
+                ),
                 Pick::ImportKeymapFile => {
                     let choose = Choose::Open {
                         directory: false,
@@ -417,6 +451,8 @@ impl App {
                 Pick::SaveProject => t!("cmd-save-project-as"),
                 Pick::ExportSettings => t!("cmd-export-settings"),
                 Pick::ImportTheme => t!("theme-import-file"),
+                Pick::VaultBackup => t!("vault-backup-save-title"),
+                Pick::VaultRestore => t!("vault-backup-open-title"),
                 Pick::PluginFolder => t!("settings-plugin-pick-folder"),
                 Pick::DevelopmentPluginFolder => t!("settings-plugin-install-development"),
                 Pick::PluginArchive => t!("settings-plugin-pick-archive"),
@@ -458,6 +494,9 @@ impl App {
                 };
                 dialog = dialog.add_filter(filter, SETTINGS_EXTENSIONS);
             }
+            if matches!(kind, Pick::VaultBackup | Pick::VaultRestore) {
+                dialog = dialog.add_filter(t!("vault-backup-filter"), VAULT_EXTENSIONS);
+            }
             if let Pick::PluginInputFile { extensions, .. }
             | Pick::PluginInputSaveFile { extensions, .. } = &kind
                 && !extensions.is_empty()
@@ -488,6 +527,7 @@ impl App {
                     | Pick::PluginArchive
                     | Pick::ImportSettings
                     | Pick::ImportKeymapFile
+                    | Pick::VaultRestore
                     | Pick::PluginInputFile { .. } => dialog.pick_file(),
                     Pick::OpenFolder
                     | Pick::PluginFolder
@@ -501,6 +541,7 @@ impl App {
                     Pick::SaveAs(_)
                     | Pick::SaveProject
                     | Pick::ExportSettings
+                    | Pick::VaultBackup
                     | Pick::PluginInputSaveFile { .. } => dialog.set_file_name(&name).save_file(),
                 };
                 drop(owner);
@@ -565,6 +606,8 @@ impl App {
             | Pick::PluginArchive
             | Pick::ImportSettings
             | Pick::ImportKeymapFile
+            | Pick::VaultBackup
+            | Pick::VaultRestore
             | Pick::PluginInputFile { .. }
             | Pick::PluginInputFolder { .. }
             | Pick::PluginInputSaveFile { .. } => None,
@@ -589,6 +632,8 @@ impl App {
             Pick::PluginArchive => self.prepare_plugin(path, true),
             Pick::ImportSettings => self.import_settings(&path),
             Pick::ImportKeymapFile => self.import_keymap_file(&path),
+            Pick::VaultBackup => self.vault_backup_to(&path),
+            Pick::VaultRestore => self.vault_restore_from(&path),
             Pick::PluginInputFile { field, .. }
             | Pick::PluginInputFolder { field, .. }
             | Pick::PluginInputSaveFile { field, .. } => match field {

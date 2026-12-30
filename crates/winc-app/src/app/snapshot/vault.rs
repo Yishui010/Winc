@@ -4,6 +4,7 @@ use super::*;
 use crate::app::vault::{
     Screen, SecretKind, VaultButton, VaultField, VaultHit, VaultState, ViewMode,
 };
+use crate::app::workspace::files::Pick;
 use crate::layout::{Setting, SettingsPage, VaultSetting};
 use crate::winc::SettingsTarget;
 use winc_vault::{Credential, KdfParams, Target, Vault, VaultData};
@@ -121,6 +122,23 @@ fn vault_is_loaded_lazily_when_opened() {
     assert!(!app.vault.loaded, "启动时不应读取凭据库");
     app.show_vault();
     assert!(app.vault.loaded, "打开密码工具箱时应读取凭据库");
+}
+
+#[test]
+fn vault_backup_and_restore_use_picked_paths() {
+    let (mut app, _, _) = vault_app(false);
+    let vault_file = temp_vault_path("picked-vault");
+    app.vault.path = Some(vault_file.clone());
+    let backup = temp_vault_path("picked-backup");
+    let _ = std::fs::remove_file(&backup);
+    app.on_picked(Pick::VaultBackup, Some(backup.clone()));
+    let text = std::fs::read_to_string(&backup).unwrap();
+    assert!(Vault::from_json(&text).is_ok());
+    app.on_picked(Pick::VaultRestore, Some(backup.clone()));
+    assert_eq!(app.vault.screen, Screen::Locked);
+    assert!(Vault::from_json(&std::fs::read_to_string(&vault_file).unwrap()).is_ok());
+    let _ = std::fs::remove_file(&backup);
+    let _ = std::fs::remove_file(&vault_file);
 }
 
 #[test]
