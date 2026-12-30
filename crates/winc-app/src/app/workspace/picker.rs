@@ -1,4 +1,4 @@
-//! 快速打开面板（`⌘P`）：面板的开关、查询、选择，以及最近打开的文件。
+//! 转到文件面板（`⌘P`）：面板的开关、查询、选择，以及最近打开的文件。
 //!
 //! 输入框内容以 `>` 开头时进入命令面板（见 `palette.rs`），以 `@` 开头时列出当前文件的符号。
 //! 文件名后面可以写位置（`main.rs:42:7`、`main.rs#L10-L20` 等，见 [`goto`]），打开后选中该处；
@@ -199,7 +199,7 @@ impl App {
         self.open_file_picker(false);
     }
 
-    /// 返回快速打开预填的查询：焦点在编辑区且有选区时取选区的文字，Markdown 预览和差异视图中的
+    /// 返回转到文件预填的查询：焦点在编辑区且有选区时取选区的文字，Markdown 预览和差异视图中的
     /// 选区也算，长度与单行的限制同 [`App::search_seed`]。只有光标时不取光标所在的词：面板仍然
     /// 列出最近打开的文件。
     fn picker_seed(&self) -> Option<String> {
@@ -591,13 +591,11 @@ impl App {
         }
         self.end_goto_preview(false);
 
-        // 写的是工作区以外存在的文件（绝对路径或 `~/` 开头）：只列出这一个文件。
+        // 写的是存在的文件（绝对路径或 `~/` 开头）：只列出这一个文件，不依赖文件表与忽略规则。
         let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
         let path = path.to_owned();
         self.overlays.picker.goto = goto;
-        if let Some(file) = typed_path(&path, home_dir().as_deref())
-            .filter(|file| self.overlays.picker.index.indexed(file).is_none())
-        {
+        if let Some(file) = typed_path(&path, home_dir().as_deref()) {
             let index = self.overlays.picker.index.outside(file);
             self.overlays.picker.hits = vec![index];
             self.overlays.picker.query.clear();
@@ -922,7 +920,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 从最近打开的文件中去掉已不存在的 `gone`（文件，或目录连同其下的文件）：快速打开不再
+    /// 从最近打开的文件中去掉已不存在的 `gone`（文件，或目录连同其下的文件）：转到文件不再
     /// 列出它们。远端的文件在界面线程上查不到是否还在，由文件表的更新确认。
     pub(in crate::app) fn forget_recent(&mut self, gone: &[PathBuf]) {
         if !gone.is_empty() {
@@ -937,10 +935,14 @@ impl App {
     ///
     /// 文件表在后台只更新这几项，不等待目录监视的通知，也不重新遍历整个目录。
     pub(in crate::app) fn picker_touched(&mut self, paths: Vec<PathBuf>) {
-        self.overlays.picker.index.apply(winc_editor::Changes {
-            paths,
-            ..Default::default()
-        });
+        let extra = self.extra_folders();
+        self.overlays.picker.index.apply(
+            winc_editor::Changes {
+                paths,
+                ..Default::default()
+            },
+            &extra,
+        );
     }
 
     /// 让文件表失效并重新遍历整个目录。
@@ -961,20 +963,19 @@ impl App {
 
     /// 在后台为 `root` 建立文件表，建好后发送 [`UserEvent::Indexed`]。
     ///
-    /// 已有旧表时保留旧表，新表建好之前面板仍可使用，不会变空。测试中没有事件循环，同步建立。
+    /// 根目录未变时保留旧表，新表建好之前面板仍可使用，不会变空。测试中没有事件循环，同步建立。
     fn build_index(&mut self, root: &Path) {
         let extra = self.extra_folders();
         let Some(proxy) = self.link.proxy.clone() else {
             self.overlays.picker.index = FileIndex::collect_now_with(root, &extra);
             return;
         };
-        if self.overlays.picker.index.covers(root, &extra) {
-            self.overlays.picker.index.refresh();
-        } else {
-            self.overlays.picker.index = FileIndex::spawn_with(root, &extra, move || {
+        self.overlays
+            .picker
+            .index
+            .rebuild_with(root, &extra, move || {
                 let _ = proxy.send_event(UserEvent::Indexed);
             });
-        }
     }
 }
 
@@ -993,7 +994,7 @@ pub(crate) fn places_dock_button(bar: Rect) -> Rect {
 /// 右边与离上下边一样远。
 const PLACES_BUTTON_INSET: f32 = (crate::theme::BAR_HEIGHT - crate::theme::BUTTON_SMALL) / 2.0;
 
-/// 返回快速打开卡片（或位置浮窗）中结果列表可显示区域的高度（逻辑像素）。
+/// 返回转到文件卡片（或位置浮窗）中结果列表可显示区域的高度（逻辑像素）。
 ///
 /// 界面还没有排版（没有窗口）时为 0。
 pub(crate) fn picker_span(app: &App) -> f32 {
@@ -1020,15 +1021,15 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
     }
 }
 
-/// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
+/// 转到文件面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
 pub struct Picker {
     /// 工作区中各文件的路径与匹配用的索引。
     pub(crate) index: FileIndex,
-    /// 快速打开面板是否打开。
+    /// 转到文件面板是否打开。
     pub(crate) open: bool,
     /// 面板打开时的当前文档；当前文档变化后关闭面板（见 `relayout`）。
     pub(crate) doc: Option<DocumentId>,
-    /// 快速打开面板中的查询输入。
+    /// 转到文件面板中的查询输入。
     pub(crate) input: TextField,
     /// 当前查询命中的文件索引下标。
     pub(crate) hits: Vec<usize>,
@@ -1051,7 +1052,7 @@ pub struct Picker {
     pub(crate) stale: bool,
     /// 结果列表的滚动位置（像素）。
     pub(crate) scroll: f32,
-    /// 在快速打开中输入 `@` 时列出的当前文件的符号。
+    /// 在转到文件中输入 `@` 时列出的当前文件的符号。
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
     /// 转到定义找到多个位置时，卡片中列出的位置。
     pub(crate) places: Option<crate::app::editor::definition::Places>,

@@ -330,7 +330,7 @@ workspace-tag-title = 新建标签
 workspace-tag-placeholder = 标签名称
 workspace-tag-hint = 基于 { $commit } · { common-key-enter } 创建
 
-## 快速打开
+## 转到文件
 
 workspace-picker-languages = { $count } 种语言
 workspace-picker-wsl = { $count } 个发行版

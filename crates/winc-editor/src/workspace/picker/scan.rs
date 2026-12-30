@@ -187,100 +187,143 @@ pub(super) struct Patched {
 
 /// 按变化的路径更新文件表；任务被取消，或远端的目录没能查看时返回 `None`，文件表保持原样。
 ///
-/// 只看已遍历过的目录里的变化：被忽略或因太深而未收录的目录与文件表无关。表里已有就不动，
-/// 没有就加上（目录则收录它下面的内容）；不存在或被忽略就从表里去掉。变化的路径各自的样子按与
-/// 遍历相同的规则查看（[`winc_search::probe`]）；远端的目录由远端的服务进程一次查看完。
+/// 变化的路径可以属于根目录或附加的目录 `extra`（表内路径以前缀加 `/` 开头）。只看已遍历过
+/// 的目录里的变化：被忽略或因太深而未收录的目录与文件表无关。表里已有就不动，没有就加上
+/// （目录则收录它下面的内容）；不存在或被忽略就从表里去掉。变化的路径各自的样子按与遍历相同的
+/// 规则查看（[`winc_search::probe`]）；远端的目录由远端的服务进程一次查看完。
 ///
-/// `.gitignore`、`.ignore` 变化时重新收录它所在的目录（在根目录时整个重新遍历）；更新后的文件
-/// 数超过 [`MAX_FILES`] 时也整个重新遍历。
+/// `.gitignore`、`.ignore` 变化时重新收录它所在的目录（根目录时整个重新遍历）；附加目录的前缀
+/// 与 `extra` 记录的不同（根目录下出现了同名的项等）时整个重新遍历；更新后的文件数超过
+/// [`MAX_FILES`] 时也整个重新遍历。
 pub(super) fn patch(
     root: &Path,
     base: &Files,
     paths: &[PathBuf],
+    extra: &[(String, PathBuf)],
     cancel: &AtomicBool,
 ) -> Option<Patched> {
+    // 附加目录的前缀取决于根目录下有没有同名的项；前缀可能变了时整表重新遍历，由新一轮遍历
+    // 重新确定前缀。
+    let folders: Vec<PathBuf> = extra.iter().map(|(_, folder)| folder.clone()).collect();
+    let labels: Vec<String> = extra.iter().map(|(label, _)| label.clone()).collect();
+    let fresh: Vec<(String, PathBuf)> = folder_prefixes(root, &folders)
+        .into_iter()
+        .zip(folders.iter().cloned())
+        .collect();
     let whole = |cancel| {
         Some(Patched {
-            files: Some(collect(root, MAX_FILES, cancel)),
+            files: Some(collect_all(root, &fresh, MAX_FILES, cancel)),
             missing: Vec::new(),
         })
     };
-    let mut wanted: Vec<String> = Vec::new();
+    if fresh.iter().map(|(label, _)| label).ne(labels.iter()) {
+        return whole(cancel);
+    }
+    // 每个工作区目录一组：下标 0 是根目录，其后是 `extra`；组内是相对于该目录的变化路径。
+    let mut wanted: Vec<Vec<String>> = vec![Vec::new(); extra.len() + 1];
     for path in paths {
-        let Some(rel) = relative_in(root, path) else {
+        let Some((group, rel)) = locate(root, extra, path) else {
             continue;
         };
         let (parent, name) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
-        if !base.walked(parent) {
+        let walked = match group {
+            0 => base.walked(parent),
+            group => base.walked(&labelled(&extra[group - 1].0, parent)),
+        };
+        if !walked {
             continue;
         }
         if name == ".gitignore" || name == ".ignore" {
             if parent.is_empty() {
-                return whole(cancel);
+                // 根目录的规则影响整张表；附加目录的规则只影响它自己那一部分。
+                if group == 0 {
+                    return whole(cancel);
+                }
+                wanted[group].push(String::new());
+                continue;
             }
-            wanted.push(parent.to_owned());
+            wanted[group].push(parent.to_owned());
         } else {
-            wanted.push(rel);
+            wanted[group].push(rel);
         }
     }
     // 按路径的层级排序：目录之下的路径紧随其后，重新收录过的目录下的变化不必再看。
-    wanted.sort_by(|a, b| Path::new(a).cmp(Path::new(b)));
-    wanted.dedup();
-    if wanted.is_empty() {
+    for list in &mut wanted {
+        list.sort_by(|a, b| Path::new(a).cmp(Path::new(b)));
+        list.dedup();
+    }
+    if wanted.iter().all(Vec::is_empty) {
         return Some(Patched {
             files: None,
             missing: Vec::new(),
         });
     }
-    let probes = match winc_backend::is_remote(root) {
-        true => probe_remote(root, &wanted, base.layers, cancel)?,
-        false => winc_search::probe(root, &wanted, base.layers, cancel),
-    };
-    if cancel.load(Ordering::Relaxed) || probes.len() != wanted.len() {
-        return None;
-    }
 
     let mut removed: HashSet<String> = HashSet::new();
     let (mut added, mut dirs, mut missing) = (Vec::new(), Vec::new(), Vec::new());
-    for (rel, probe) in wanted.into_iter().zip(probes) {
-        let was_file = base.position(&rel).is_some();
-        let was_dir = base.dirs.contains(rel.as_str());
-        match probe {
-            Probe::File if was_file && !was_dir => {}
-            Probe::File => {
-                if was_dir {
-                    removed.insert(rel.clone());
+    for (group, rels) in wanted.iter().enumerate() {
+        if rels.is_empty() {
+            continue;
+        }
+        let (label, folder) = match group {
+            0 => ("", root),
+            group => (extra[group - 1].0.as_str(), extra[group - 1].1.as_path()),
+        };
+        let probes = match winc_backend::is_remote(folder) {
+            true => probe_remote(folder, rels, base.layers, cancel)?,
+            false => winc_search::probe(folder, rels, base.layers, cancel),
+        };
+        if cancel.load(Ordering::Relaxed) || probes.len() != rels.len() {
+            return None;
+        }
+        for (rel, probe) in rels.iter().zip(probes) {
+            let full = labelled(label, rel);
+            let was_file = base.position(&full).is_some();
+            let was_dir = base.dirs.contains(full.as_str());
+            match probe {
+                Probe::File if was_file && !was_dir => {}
+                Probe::File => {
+                    if was_dir {
+                        removed.insert(full.clone());
+                    }
+                    added.push(full);
                 }
-                added.push(rel);
-            }
-            // 目录可能被整个换掉（删除后把另一个目录改名移入），此时只有这一条通知，里面的
-            // 文件没有各自的通知，因此与磁盘对照；没有变化时不更新文件表。
-            Probe::Dir {
-                mut files,
-                dirs: mut found,
-            } => {
-                // 文件没变、也没有新的目录时不更新：其下的变化已在这次查看之内（见
-                // `Probe::Covered`），新建的空目录也要记为遍历过。
-                let known = found.iter().all(|dir| base.dirs.contains(dir.as_str()));
-                if was_dir && !was_file && known && same_files(base, &rel, &mut files) {
-                    continue;
+                // 目录可能被整个换掉（删除后把另一个目录改名移入），此时只有这一条通知，里面的
+                // 文件没有各自的通知，因此与磁盘对照；没有变化时不更新文件表。
+                Probe::Dir {
+                    mut files,
+                    dirs: mut found,
+                } => {
+                    // 目录下的路径相对于该文件夹；换成表内路径（附加目录带标签前缀）。
+                    for file in &mut files {
+                        *file = labelled(label, file);
+                    }
+                    for dir in &mut found {
+                        *dir = labelled(label, dir);
+                    }
+                    // 文件没变、也没有新的目录时不更新：其下的变化已在这次查看之内（见
+                    // `Probe::Covered`），新建的空目录也要记为遍历过。
+                    let known = found.iter().all(|dir| base.dirs.contains(dir.as_str()));
+                    if was_dir && !was_file && known && same_files(base, &full, &mut files) {
+                        continue;
+                    }
+                    if was_file || was_dir {
+                        removed.insert(full);
+                    }
+                    added.append(&mut files);
+                    dirs.append(&mut found);
                 }
-                if was_file || was_dir {
-                    removed.insert(rel);
+                Probe::Missing => {
+                    if was_file || was_dir {
+                        removed.insert(full.clone());
+                    }
+                    missing.push(full);
                 }
-                added.append(&mut files);
-                dirs.append(&mut found);
-            }
-            Probe::Missing => {
-                if was_file || was_dir {
-                    removed.insert(rel.clone());
+                Probe::Unlisted if was_file || was_dir => {
+                    removed.insert(full);
                 }
-                missing.push(rel);
+                Probe::Unlisted | Probe::Covered => {}
             }
-            Probe::Unlisted if was_file || was_dir => {
-                removed.insert(rel);
-            }
-            Probe::Unlisted | Probe::Covered => {}
         }
     }
 
@@ -298,6 +341,29 @@ pub(super) fn patch(
         files: Some(files),
         missing,
     })
+}
+
+/// 返回 `path` 属于哪个工作区目录及其相对路径：`0` 是根目录，`1 +` 是 `extra` 中的下标；不在任何
+/// 目录下时为 `None`。
+fn locate(root: &Path, extra: &[(String, PathBuf)], path: &Path) -> Option<(usize, String)> {
+    if let Some(rel) = relative_in(root, path) {
+        return Some((0, rel));
+    }
+    extra
+        .iter()
+        .enumerate()
+        .find_map(|(i, (_, folder))| relative_in(folder, path).map(|rel| (i + 1, rel)))
+}
+
+/// 返回表内路径：附加目录中的路径以标签 `label` 加 `/` 开头，根目录的路径不变。
+fn labelled(label: &str, path: &str) -> String {
+    if label.is_empty() {
+        path.to_owned()
+    } else if path.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label}/{path}")
+    }
 }
 
 /// `base` 中目录 `dir` 下的文件是否正好是 `files`；`files` 会被排序。

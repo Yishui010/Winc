@@ -1,11 +1,22 @@
-//! 快速打开的文件索引的测试：排序与按路径定位、模糊匹配的打分与对齐、并行打分与单线程一致、
+//! 转到文件的文件索引的测试：排序与按路径定位、模糊匹配的打分与对齐、并行打分与单线程一致、
 //! 按层收录与增量更新遵守忽略规则。
 
 use super::*;
 
 /// 按变化的路径更新文件表，返回新表；表不需要变化时返回 `None`。
 fn updated(root: &Path, base: &Files, paths: &[PathBuf], cancel: &AtomicBool) -> Option<Files> {
-    patch(root, base, paths, cancel)
+    updated_with(root, base, paths, &[], cancel)
+}
+
+/// 按变化的路径更新文件表（含附加的目录），返回新表；表不需要变化时返回 `None`。
+fn updated_with(
+    root: &Path,
+    base: &Files,
+    paths: &[PathBuf],
+    extra: &[(String, PathBuf)],
+    cancel: &AtomicBool,
+) -> Option<Files> {
+    patch(root, base, paths, extra, cancel)
         .expect("本机的目录总能查看")
         .files
 }
@@ -111,10 +122,13 @@ fn changes_wait_for_the_running_job_and_are_applied_after_it() {
     });
     // 第一次建表的结果还没送回时收到变化：先暂存，建好之后再处理。
     write(&root, "b.rs");
-    index.apply(Changes {
-        paths: vec![root.join("b.rs")],
-        ..Default::default()
-    });
+    index.apply(
+        Changes {
+            paths: vec![root.join("b.rs")],
+            ..Default::default()
+        },
+        &[],
+    );
     // 建表时可能已经看到了 `b.rs`，暂存的变化仍会被处理。
     let mut paths = Vec::new();
     while paths != ["a.rs", "b.rs"] || !index.is_ready() {
@@ -128,10 +142,13 @@ fn changes_wait_for_the_running_job_and_are_applied_after_it() {
     }
 
     // 只修改了内容：后台检查后文件表不变。
-    index.apply(Changes {
-        paths: vec![root.join("a.rs")],
-        ..Default::default()
-    });
+    index.apply(
+        Changes {
+            paths: vec![root.join("a.rs")],
+            ..Default::default()
+        },
+        &[],
+    );
     woken
         .recv_timeout(std::time::Duration::from_secs(10))
         .unwrap();
@@ -156,24 +173,33 @@ fn too_many_changes_while_busy_become_one_walk() {
         .map(|i| root.join(format!("gone{i}.rs")))
         .chain([root.join("b.rs")])
         .collect();
-    index.apply(Changes {
-        paths: many,
-        ..Default::default()
-    });
+    index.apply(
+        Changes {
+            paths: many,
+            ..Default::default()
+        },
+        &[],
+    );
     assert!(index.queued.is_empty() && index.rewalk);
     // 已经确定要重新遍历，之后收到的变化不必再记录。
-    index.apply(Changes {
-        paths: vec![root.join("a.rs")],
-        ..Default::default()
-    });
+    index.apply(
+        Changes {
+            paths: vec![root.join("a.rs")],
+            ..Default::default()
+        },
+        &[],
+    );
     assert!(index.queued.is_empty());
     // 后台还在遍历时系统要求重新扫描（编译时持续写入）：不打断它，同样记为完成后重新遍历。
     let cancel = index.cancel.clone().unwrap();
-    index.apply(Changes {
-        paths: Vec::new(),
-        rescan: true,
-        ..Default::default()
-    });
+    index.apply(
+        Changes {
+            paths: Vec::new(),
+            rescan: true,
+            ..Default::default()
+        },
+        &[],
+    );
     assert!(index.rewalk && !cancel.load(Ordering::Relaxed));
 
     let mut paths = Vec::new();
@@ -187,6 +213,142 @@ fn too_many_changes_while_busy_become_one_walk() {
             .collect();
     }
     assert!(!index.rewalk);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn patching_extra_folders_updates_only_them() {
+    let root = crate::test_util::scratch("index-extra");
+    let other = crate::test_util::scratch("index-extra-other");
+    write(&root, "a.rs");
+    write(&other, "keep.rs");
+    write(&other, "drop.tmp");
+    let cancel = AtomicBool::new(false);
+    let label = folder_prefixes(&root, std::slice::from_ref(&other)).remove(0);
+    let in_extra = |rel: &str| format!("{label}/{rel}");
+    let extra = vec![(label.clone(), other.clone())];
+    let base = collect_all(&root, &extra, MAX_FILES, &cancel);
+    assert!(base.position("a.rs").is_some());
+    assert!(base.position(&in_extra("keep.rs")).is_some());
+
+    // 附加目录中新建、删除文件只更新那几项（新建目录与其中的文件各一条通知）。
+    write(&other, "sub/new.rs");
+    let patched = updated_with(
+        &root,
+        &base,
+        &[other.join("sub"), other.join("sub/new.rs")],
+        &extra,
+        &cancel,
+    )
+    .unwrap();
+    assert!(patched.position(&in_extra("sub/new.rs")).is_some());
+    assert!(patched.position(&in_extra("keep.rs")).is_some());
+    assert!(patched.position("a.rs").is_some());
+
+    std::fs::remove_file(other.join("keep.rs")).unwrap();
+    let patched = updated_with(&root, &patched, &[other.join("keep.rs")], &extra, &cancel).unwrap();
+    assert!(patched.position(&in_extra("keep.rs")).is_none());
+    assert!(patched.position(&in_extra("sub/new.rs")).is_some());
+    assert!(patched.position(&in_extra("drop.tmp")).is_some());
+
+    // 附加目录根部的忽略规则变化只重扫它自己：被忽略的文件移出，其余不动。
+    std::fs::write(other.join(".gitignore"), "*.tmp\n").unwrap();
+    let patched = updated_with(
+        &root,
+        &patched,
+        &[other.join(".gitignore")],
+        &extra,
+        &cancel,
+    )
+    .unwrap();
+    assert!(patched.position(&in_extra("drop.tmp")).is_none());
+    assert!(patched.position(&in_extra("keep.rs")).is_none());
+    assert!(patched.position(&in_extra("sub/new.rs")).is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
+fn a_label_collision_in_the_root_rewalks_the_whole_table() {
+    let root = crate::test_util::scratch("index-extra-collision");
+    let other = crate::test_util::scratch("index-extra-collision-other");
+    write(&root, "a.rs");
+    write(&other, "x.rs");
+    let cancel = AtomicBool::new(false);
+    let label = folder_prefixes(&root, std::slice::from_ref(&other)).remove(0);
+    let extra = vec![(label.clone(), other.clone())];
+    let base = collect_all(&root, &extra, MAX_FILES, &cancel);
+    assert!(base.position(&format!("{label}/x.rs")).is_some());
+
+    // 根目录下新建与附加目录目录名同名的目录：前缀改变，整表重新遍历后附加目录仍在表中且用新前缀。
+    let name = other.file_name().unwrap().to_string_lossy().into_owned();
+    write(&root, &format!("{name}/root.rs"));
+    let patched = updated_with(
+        &root,
+        &base,
+        &[root.join(&name).join("root.rs")],
+        &extra,
+        &cancel,
+    )
+    .unwrap();
+    let new_label = folder_prefixes(&root, std::slice::from_ref(&other)).remove(0);
+    assert_ne!(new_label, label);
+    assert!(patched.position(&format!("{new_label}/x.rs")).is_some());
+    assert!(patched.position(&format!("{name}/root.rs")).is_some());
+    assert!(patched.position("a.rs").is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
+fn applying_changes_with_new_extra_folders_rebuilds_with_them() {
+    let root = crate::test_util::scratch("index-apply-extra");
+    let other = crate::test_util::scratch("index-apply-extra-other");
+    write(&root, "a.rs");
+    write(&other, "b.rs");
+
+    // 文件表只有根目录：收到附加目录中的变化时按新的目录集合重建，不丢变化。
+    let mut index = FileIndex::collect_now_with(&root, &[]);
+    assert_eq!(index.len(), 1);
+    index.apply(
+        Changes {
+            paths: vec![other.join("b.rs")],
+            ..Default::default()
+        },
+        std::slice::from_ref(&other),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !index.is_ready() {
+        assert!(std::time::Instant::now() < deadline, "重建没完成");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        index.poll();
+    }
+    assert!(index.position_of(&other.join("b.rs")).is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
+fn rebuilding_keeps_the_old_table_until_the_new_one_arrives() {
+    let root = crate::test_util::scratch("index-rebuild");
+    write(&root, "a.rs");
+    let mut index = FileIndex::collect_now_with(&root, &[]);
+    write(&root, "b.rs");
+    index.rebuild_with(&root, &[], || {});
+    // 新表取回之前旧表仍可用。
+    assert!(!index.is_ready());
+    assert_eq!(index.len(), 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !index.is_ready() {
+        assert!(std::time::Instant::now() < deadline, "重建没完成");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        index.poll();
+    }
+    assert_eq!(index.len(), 2);
 
     let _ = std::fs::remove_dir_all(&root);
 }

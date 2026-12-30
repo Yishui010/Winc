@@ -1,4 +1,4 @@
-//! 快速打开（⌘P）的文件索引和模糊匹配。
+//! 转到文件（⌘P）的文件索引和模糊匹配。
 //!
 //! [`FileIndex`] 在后台线程中遍历工作区，把相对路径存入紧凑的文件表，并按目录中的变化增量更新；
 //! [`FileIndex::search`] 对文件表做子序列匹配和打分。
@@ -262,7 +262,7 @@ enum Job {
     Patch(Vec<PathBuf>),
 }
 
-/// 快速打开的文件索引。
+/// 转到文件的文件索引。
 #[derive(Default)]
 pub struct FileIndex {
     root: Option<PathBuf>,
@@ -272,8 +272,8 @@ pub struct FileIndex {
     files: Arc<Files>,
     /// 本窗口打开过、属于工作区但未被遍历收录的相对路径。排在索引文件的下标之后。
     opened: Vec<String>,
-    /// 快速打开中输入的工作区以外的文件：显示的路径（以 `/` 分隔）和完整路径，排在 `opened`
-    /// 之后，见 [`Self::outside`]。
+    /// 转到文件中输入绝对路径（或 `~` 开头的路径）打开的文件：显示的路径（以 `/` 分隔）和完整
+    /// 路径，排在 `opened` 之后，见 [`Self::outside`]。
     outside: Option<(String, PathBuf)>,
     narrowing: Narrowing,
     /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历时置位）。
@@ -318,6 +318,25 @@ impl FileIndex {
         index
     }
 
+    /// 改为以 `root` 和附加的目录 `extra` 为目录集合建索引，其余同 [`FileIndex::spawn_with`]。
+    ///
+    /// 根目录未变时保留旧文件表直到新表送达，重建期间仍可搜索旧文件；根目录变了时旧表不再适用，
+    /// 换成空表。
+    pub fn rebuild_with(
+        &mut self,
+        root: &Path,
+        extra: &[PathBuf],
+        wake: impl Fn() + Send + Sync + 'static,
+    ) {
+        if self.root.as_deref() == Some(root) {
+            self.extra = extra_labels(root, extra);
+            self.wake = Some(Arc::new(wake));
+            self.refresh();
+        } else {
+            *self = FileIndex::spawn_with(root, extra, wake);
+        }
+    }
+
     /// 在当前线程同步建索引（测试用）。
     pub fn collect_now(root: &Path) -> FileIndex {
         FileIndex::collect_now_with(root, &[])
@@ -338,7 +357,12 @@ impl FileIndex {
 
     /// 文件表是否正是为 `root` 和附加的目录 `extra` 建的。
     pub fn covers(&self, root: &Path, extra: &[PathBuf]) -> bool {
-        self.root.as_deref() == Some(root) && self.extra.iter().map(|(_, folder)| folder).eq(extra)
+        self.root.as_deref() == Some(root) && self.covers_folders(extra)
+    }
+
+    /// 文件表收录的附加目录是否正是 `extra`。
+    fn covers_folders(&self, extra: &[PathBuf]) -> bool {
+        self.extra.iter().map(|(_, folder)| folder).eq(extra)
     }
 
     /// 把 `job` 交给后台线程执行，并取消正在进行的任务。
@@ -373,7 +397,7 @@ impl FileIndex {
                     files: Some(collect_all(&root, &extra, MAX_FILES, &worker_cancel)),
                     missing: Vec::new(),
                 }),
-                Job::Patch(paths) => patch(&root, &base, &paths, &worker_cancel),
+                Job::Patch(paths) => patch(&root, &base, &paths, &extra, &worker_cancel),
             };
             // 发送失败说明界面一侧已不再需要结果，直接退出。
             if !worker_cancel.load(Ordering::Relaxed)
@@ -419,8 +443,12 @@ impl FileIndex {
 
         let changed = match receiver.try_recv() {
             Ok(Some(patched)) => {
-                if let Some(root) = &self.root {
-                    let gone = patched.missing.iter().map(|rel| absolute_in(root, rel));
+                if let Some(root) = self.root.clone() {
+                    let gone: Vec<PathBuf> = patched
+                        .missing
+                        .iter()
+                        .map(|rel| self.resolve(&root, rel))
+                        .collect();
                     self.missing.extend(gone);
                 }
                 let changed = patched.files.is_some();
@@ -450,21 +478,21 @@ impl FileIndex {
     /// 处理目录中的变化（由 [`crate::Watcher`] 送来）：在后台按变化的路径更新文件表，不整个
     /// 重新遍历。
     ///
-    /// 更新完成后与建好时一样唤醒界面来取。系统丢失通知（`changes.rescan`）时整个重新遍历。
-    /// 没有根目录（还没有为任何目录建过索引）时什么也不做，下次使用时索引自然是新的。
-    pub fn apply(&mut self, changes: Changes) {
-        if self.root.is_none() {
+    /// 变化的路径可以属于根目录或附加的目录（`extra`）；文件表的目录集合与 `extra` 不一致时
+    /// 按当前目录集合整个重新遍历。更新完成后与建好时一样唤醒界面来取；系统丢失通知
+    /// （`changes.rescan`）时也整个重新遍历。没有根目录（还没有为任何目录建过索引）时什么也
+    /// 不做，下次使用时索引自然是新的。
+    pub fn apply(&mut self, changes: Changes, extra: &[PathBuf]) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        // 文件表的目录集合与工作区不一致：按当前目录集合重新遍历，旧表保留到新表送达。
+        if !self.covers_folders(extra) {
+            self.extra = extra_labels(&root, extra);
+            self.refresh();
             return;
         }
-        // 附加的目录中的变化不逐个更新，整个重新遍历。
-        // 根目录下与某个前缀同名的项变化时同样重新遍历，前缀随之重新确定。
-        let root = self.root.clone().unwrap_or_default();
-        let outside = |path: &PathBuf| {
-            (self.extra.iter()).any(|(label, folder)| {
-                path.starts_with(folder) || path.starts_with(absolute_in(&root, label))
-            })
-        };
-        if changes.rescan || changes.paths.iter().any(outside) {
+        if changes.rescan {
             // 后台正在遍历或更新时不打断它，完成后再整个重新遍历：编译、安装依赖持续写入时每批
             // 变化都可能要求重新扫描，每次都从头开始时遍历永远无法完成，文件表一直是旧的。
             if self.receiver.is_some() {
@@ -535,12 +563,12 @@ impl FileIndex {
     ///
     /// 查询为空时按路径顺序返回前 [`MAX_RESULTS`] 条：刚打开面板、还没输入时显示整齐的文件列表。
     pub fn search(&mut self, query: &str) -> Vec<usize> {
-        // 结果里没有访问过的文件，下标、文件数也不再算上一次快速打开列入的那些。
+        // 结果里没有访问过的文件，下标、文件数也不再算上一次转到文件列入的那些。
         self.opened.clear();
         self.search_files(query, self.len())
     }
 
-    /// 快速打开也匹配当前窗口访问过的工作区文件。只合并路径，不遍历被忽略的目录。
+    /// 转到文件也匹配当前窗口访问过的工作区文件。只合并路径，不遍历被忽略的目录。
     pub fn search_with_opened<'a>(
         &mut self,
         query: &str,
@@ -553,7 +581,7 @@ impl FileIndex {
     /// 只在 `paths`（绝对路径）中查找，返回文件表下标：工作区外的路径不列出，文件表中没有的
     /// （被忽略的文件）同 [`Self::search_with_opened`] 一样补入。
     ///
-    /// 打分与快速打开相同，分数高的在前，同分时保持 `paths` 中的先后；查询为空时全部按 `paths`
+    /// 打分与转到文件相同，分数高的在前，同分时保持 `paths` 中的先后；查询为空时全部按 `paths`
     /// 的先后列出。只为这几个路径打分，不遍历文件表。
     pub fn search_among<'a>(
         &mut self,
@@ -589,15 +617,15 @@ impl FileIndex {
         self.opened = missing;
     }
 
-    /// 把工作区以外的文件 `path` 列为一项，返回它在快速打开结果中的下标；它不参与查找，
-    /// 下一次列出时换成新输入的。
+    /// 把输入路径找到的文件 `path`（不论在工作区内还是外）列为一项，返回它在转到文件结果中的
+    /// 下标；它不参与模糊查找，下一次列出时换成新输入的。
     pub fn outside(&mut self, path: PathBuf) -> usize {
         let shown = path.to_string_lossy().replace('\\', "/");
         self.outside = Some((shown, path));
         self.quick_open_len()
     }
 
-    /// 快速打开可匹配的文件总数，包括索引外的已访问文件。
+    /// 转到文件可匹配的文件总数，包括索引外的已访问文件。
     pub fn quick_open_len(&self) -> usize {
         self.len() + self.opened.len()
     }
@@ -715,7 +743,7 @@ impl FileIndex {
         found
     }
 
-    /// 返回工作区文件在快速打开结果中使用的下标。
+    /// 返回工作区文件在转到文件结果中使用的下标。
     pub fn position_of(&self, path: &Path) -> Option<usize> {
         let relative = self.relative(path)?;
         self.files.position(&relative).or_else(|| {
@@ -742,7 +770,7 @@ impl FileIndex {
         })
     }
 
-    /// 返回快速打开结果中第 `index` 个文件的绝对路径；越界，或工作区里的文件而没有根目录时
+    /// 返回转到文件结果中第 `index` 个文件的绝对路径；越界，或工作区里的文件而没有根目录时
     /// 返回 `None`。
     pub fn absolute(&self, index: usize) -> Option<PathBuf> {
         if index == self.quick_open_len() {

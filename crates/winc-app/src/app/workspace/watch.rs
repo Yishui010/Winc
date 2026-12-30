@@ -379,7 +379,8 @@ impl App {
             } else {
                 self.results_touched(&changes.paths);
             }
-            self.overlays.picker.index.apply(changes);
+            let extra = self.extra_folders();
+            self.overlays.picker.index.apply(changes, &extra);
         }
 
         self.relayout();

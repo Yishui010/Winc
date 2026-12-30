@@ -310,16 +310,6 @@ impl App {
         {
             self.update_state(move |state| state.rename_folder(&real, &root));
         }
-        self.folder_opened();
-        let focus = match self.panels.sidebar.view {
-            SidebarView::Files => Focus::Tree,
-            SidebarView::Search => Focus::GlobalQuery,
-            SidebarView::Commit => self.commit_view_focus(),
-            SidebarView::Connections => Focus::Editor,
-            SidebarView::Vault => Focus::Vault,
-        };
-        self.set_focus(focus);
-
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
@@ -334,6 +324,7 @@ impl App {
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
         self.disk.solo = alone && session.as_ref().is_some_and(|s| !s.folders.is_empty());
+        // 先恢复附加的目录和模块目录，再打开目录、建立文件表与监视，使文件表覆盖全部工作区目录。
         match &project {
             Some(_) => {}
             None if !self.disk.solo => {
@@ -342,8 +333,17 @@ impl App {
             }
             None => {}
         }
+        self.folder_opened();
+        let focus = match self.panels.sidebar.view {
+            SidebarView::Files => Focus::Tree,
+            SidebarView::Search => Focus::GlobalQuery,
+            SidebarView::Commit => self.commit_view_focus(),
+            SidebarView::Connections => Focus::Editor,
+            SidebarView::Vault => Focus::Vault,
+        };
+        self.set_focus(focus);
         self.watch_extra_folders();
-        // 目录打开时已查过仓库（`folder_opened`），那时附加的目录还没有恢复，其中的仓库补查一遍。
+        // 附加的目录恢复后，再补查其中的仓库。
         if !self.extra_folders().is_empty() {
             self.git_discover();
             self.git_scan_repositories();
