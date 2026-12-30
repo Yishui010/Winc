@@ -24,22 +24,26 @@ export function msiVersion(version) {
 export const channelOf = (version) => version.includes("-") ? "beta" : "stable";
 export const channelBase = (version) => `https://winc.si/releases${channelOf(version) === "beta" ? "/beta" : ""}`;
 
-function releaseConfig({ version, thumbprint, key }) {
+function releaseConfig({ version, thumbprint, key, update = true }) {
   if (thumbprint && !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error("--thumbprint must be a 40-digit SHA-1 certificate thumbprint");
   return {
-    version, channel: channelOf(version), productName: "winc", identifier: "com.deeix.winc",
+    version, channel: update ? channelOf(version) : "fork", productName: "winc", identifier: "com.deeix.winc",
     msiVersion: msiVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
-    updateChannels: `${channelOf(version)}=${channelBase(version)}`, updatePublicKey: publicKey(key),
+    updateChannels: update ? `${channelOf(version)}=${channelBase(version)}` : "",
+    updatePublicKey: update ? publicKey(key) : "",
   };
 }
 
 function main() {
   const args = process.argv.slice(2);
   const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-  const config = releaseConfig({ version: version(), thumbprint: value("--thumbprint"), key: signingKey() });
+  const update = !args.includes("--no-update");
+  const config = releaseConfig({
+    version: version(), thumbprint: value("--thumbprint"), key: update ? signingKey() : undefined, update,
+  });
   if (value("--output")) writeFileSync(value("--output"), `${JSON.stringify(config)}\n`);
   else process.stdout.write(`${JSON.stringify(config)}\n`);
-  if (process.env.GITHUB_ENV) {
+  if (process.env.GITHUB_ENV && update) {
     appendFileSync(process.env.GITHUB_ENV,
       `WINC_UPDATE_CHANNELS=${config.updateChannels}\nWINC_UPDATE_PUBLIC_KEY=${config.updatePublicKey}\n`);
   }

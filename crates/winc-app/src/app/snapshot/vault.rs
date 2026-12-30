@@ -116,6 +116,14 @@ fn enter(app: &mut App, field: VaultField, text: &str) {
 }
 
 #[test]
+fn vault_is_loaded_lazily_when_opened() {
+    let mut app = blank_app(false);
+    assert!(!app.vault.loaded, "启动时不应读取凭据库");
+    app.show_vault();
+    assert!(app.vault.loaded, "打开密码工具箱时应读取凭据库");
+}
+
+#[test]
 fn vault_main_renders_offscreen() {
     let (mut app, _, credential_id) = vault_app(false);
     app.vault

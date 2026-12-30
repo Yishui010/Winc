@@ -8,6 +8,17 @@ fn updated(root: &Path, base: &Files, paths: &[PathBuf], cancel: &AtomicBool) ->
     updated_with(root, base, paths, &[], cancel)
 }
 
+/// 按变化的路径更新文件表（含附加的目录），返回更新结果。
+fn patch_result(
+    root: &Path,
+    base: &Files,
+    paths: &[PathBuf],
+    extra: &[(String, PathBuf)],
+    cancel: &AtomicBool,
+) -> Patched {
+    patch(root, base, paths, extra, cancel).expect("本机的目录总能查看")
+}
+
 /// 按变化的路径更新文件表（含附加的目录），返回新表；表不需要变化时返回 `None`。
 fn updated_with(
     root: &Path,
@@ -16,9 +27,7 @@ fn updated_with(
     extra: &[(String, PathBuf)],
     cancel: &AtomicBool,
 ) -> Option<Files> {
-    patch(root, base, paths, extra, cancel)
-        .expect("本机的目录总能查看")
-        .files
+    patch_result(root, base, paths, extra, cancel).files
 }
 
 /// 返回表中的文件和遍历过的目录，均已排序。
@@ -232,36 +241,43 @@ fn patching_extra_folders_updates_only_them() {
     assert!(base.position("a.rs").is_some());
     assert!(base.position(&in_extra("keep.rs")).is_some());
 
-    // 附加目录中新建、删除文件只更新那几项（新建目录与其中的文件各一条通知）。
+    // 附加目录中新建、删除文件只探查变化路径、不整表遍历：新建目录的一条通知覆盖其中的新文件。
     write(&other, "sub/new.rs");
-    let patched = updated_with(
+    let result = patch_result(
         &root,
         &base,
         &[other.join("sub"), other.join("sub/new.rs")],
         &extra,
         &cancel,
-    )
-    .unwrap();
+    );
+    assert!(!result.rewalked);
+    assert_eq!(result.probes, 1);
+    let patched = result.files.unwrap();
     assert!(patched.position(&in_extra("sub/new.rs")).is_some());
     assert!(patched.position(&in_extra("keep.rs")).is_some());
     assert!(patched.position("a.rs").is_some());
 
     std::fs::remove_file(other.join("keep.rs")).unwrap();
-    let patched = updated_with(&root, &patched, &[other.join("keep.rs")], &extra, &cancel).unwrap();
+    let result = patch_result(&root, &patched, &[other.join("keep.rs")], &extra, &cancel);
+    assert!(!result.rewalked);
+    assert_eq!(result.probes, 1);
+    let patched = result.files.unwrap();
     assert!(patched.position(&in_extra("keep.rs")).is_none());
     assert!(patched.position(&in_extra("sub/new.rs")).is_some());
     assert!(patched.position(&in_extra("drop.tmp")).is_some());
 
-    // 附加目录根部的忽略规则变化只重扫它自己：被忽略的文件移出，其余不动。
+    // 附加目录根部的忽略规则变化只重扫它自己：只探查这一条规则，不整表遍历。
     std::fs::write(other.join(".gitignore"), "*.tmp\n").unwrap();
-    let patched = updated_with(
+    let result = patch_result(
         &root,
         &patched,
         &[other.join(".gitignore")],
         &extra,
         &cancel,
-    )
-    .unwrap();
+    );
+    assert!(!result.rewalked);
+    assert_eq!(result.probes, 1);
+    let patched = result.files.unwrap();
     assert!(patched.position(&in_extra("drop.tmp")).is_none());
     assert!(patched.position(&in_extra("keep.rs")).is_none());
     assert!(patched.position(&in_extra("sub/new.rs")).is_some());
@@ -285,14 +301,15 @@ fn a_label_collision_in_the_root_rewalks_the_whole_table() {
     // 根目录下新建与附加目录目录名同名的目录：前缀改变，整表重新遍历后附加目录仍在表中且用新前缀。
     let name = other.file_name().unwrap().to_string_lossy().into_owned();
     write(&root, &format!("{name}/root.rs"));
-    let patched = updated_with(
+    let result = patch_result(
         &root,
         &base,
         &[root.join(&name).join("root.rs")],
         &extra,
         &cancel,
-    )
-    .unwrap();
+    );
+    assert!(result.rewalked);
+    let patched = result.files.unwrap();
     let new_label = folder_prefixes(&root, std::slice::from_ref(&other)).remove(0);
     assert_ne!(new_label, label);
     assert!(patched.position(&format!("{new_label}/x.rs")).is_some());
@@ -301,6 +318,19 @@ fn a_label_collision_in_the_root_rewalks_the_whole_table() {
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
+fn patching_a_root_ignore_rule_rewalks_the_table() {
+    let root = crate::test_util::scratch("index-root-ignore");
+    write(&root, "a.rs");
+    let cancel = AtomicBool::new(false);
+    let base = collect(&root, MAX_FILES, &cancel);
+    std::fs::write(root.join(".gitignore"), "*.tmp\n").unwrap();
+    let result = patch_result(&root, &base, &[root.join(".gitignore")], &[], &cancel);
+    assert!(result.rewalked);
+    assert_eq!(result.probes, 0);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -241,6 +241,7 @@ fn sftp_ssh_args(record: &ConnectionRecord) -> Vec<String> {
 impl App {
     /// 右键菜单「打开 SFTP」：在主编辑区新建一个 SFTP 双栏面板标签。
     pub(in crate::app) fn open_connection_sftp(&mut self, id: &str) {
+        self.ensure_connections_loaded();
         let Some(record) = self.connections.connection(id).cloned() else {
             return;
         };

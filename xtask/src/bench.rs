@@ -19,19 +19,36 @@ const BUDGET_STARTUP_MS: f64 = 200.0;
 const BUDGET_IDLE_MB: f64 = 50.0;
 /// 滚动单帧耗时的 p95 预算（毫秒）。
 ///
-/// 取 120 Hz 下一帧间隔（8.3 ms）的四分之一，其余时间留给同一帧内的输入处理与合成器。
-/// 各样本文件实测的 p95 为 1.0–1.6 ms（M4 Pro）。
-const BUDGET_SCROLL_P95_MS: f64 = 2.0;
+/// macOS 取 120 Hz 下一帧间隔（8.3 ms）的四分之一，其余时间留给同一帧内的输入处理与合成器；
+/// 各样本文件实测的 p95 为 1.0–1.6 ms（M4 Pro）。Windows 参考机 2026-12-30 实测 2.2–6.0 ms，
+/// 初始预算取 8 ms，后续换参考机或显示器后重标。
+const BUDGET_SCROLL_P95_MS: f64 = if cfg!(windows) { 8.0 } else { 2.0 };
 /// 一次按键从处理到出帧的 p95 耗时预算（毫秒），用于 Vim 模式的按键与编辑区的键入。
 ///
-/// 取 120 Hz 下一帧间隔（8.3 ms）的一半：按键的处理与随后一帧的绘制在同一个刷新周期内完成。
-const BUDGET_KEY_P95_MS: f64 = 4.0;
+/// macOS 取 120 Hz 下一帧间隔（8.3 ms）的一半：按键的处理与随后一帧的绘制在同一个刷新周期内
+/// 完成。Windows 参考机 2026-12-30 实测 Vim 4.9 ms、键入 2.8 ms，初始预算取 8 ms。
+const BUDGET_KEY_P95_MS: f64 = if cfg!(windows) { 8.0 } else { 4.0 };
 
 /// Markdown 预览滚动单帧耗时的 p95 预算（毫秒）。
 ///
 /// 预览按比例字体排版，每帧绘制的文字与图形多于等宽的代码区，预算高于 [`BUDGET_SCROLL_P95_MS`]。
-/// 本仓库的 `README.md` 实测 p95 为 1.6–1.9 ms（M4 Pro）。
-const BUDGET_PREVIEW_P95_MS: f64 = 3.0;
+/// macOS 本仓库的 `README.md` 实测 p95 为 1.6–1.9 ms（M4 Pro）；Windows 参考机实测 5.0 ms，
+/// 初始预算取 8 ms。
+const BUDGET_PREVIEW_P95_MS: f64 = if cfg!(windows) { 8.0 } else { 3.0 };
+
+/// 转到文件建表耗时预算（毫秒）：本仓库加 1000 个文件的附加目录。
+///
+/// 2026-12-30 在 Windows 参考机（本机）实测三次为 93–97 ms，取约 2.5 倍余量；macOS 尚未单独
+/// 标定，沿用同一上限，迁移参考机或调整样本后需重新标定。
+const BUDGET_PICKER_BUILD_MS: f64 = 250.0;
+/// 附加目录单文件增量更新耗时预算（毫秒）。
+///
+/// 同上参考机实测约 5 ms，取三倍余量；这项包含后台线程交接与文件表替换。
+const BUDGET_PICKER_PATCH_MS: f64 = 15.0;
+/// 转到文件按前缀输入查询的 p95 预算（毫秒）。
+///
+/// 同上参考机实测 p95 约 0.5 ms，取四倍余量覆盖共享 runner 之外的机器差异。
+const BUDGET_PICKER_QUERY_P95_MS: f64 = 2.0;
 
 /// 跑一遍全部基准，返回所有指标是否都在预算内。
 ///
@@ -52,6 +69,8 @@ pub fn bench(runs: usize) -> Result<bool, String> {
 
     println!();
     println!("{:<34} {:>10} {:>10}  结果", "指标", "实测", "预算");
+
+    ok &= picker_metrics()?;
 
     let mut startup = Vec::with_capacity(runs);
     for _ in 0..runs {
@@ -222,6 +241,78 @@ fn report(name: &str, value: f64, budget: f64, unit: &str) -> bool {
         if pass { "✓" } else { "✗ 超出" }
     );
     pass
+}
+
+/// 构建并运行 `picker-bench` 示例，报告转到文件的建表、增量更新与查询指标。
+///
+/// 三项都按预算判定；`picker-bench` 构建失败、运行失败或输出缺少字段时返回错误描述。
+fn picker_metrics() -> Result<bool, String> {
+    let status = Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "winc-editor",
+            "--example",
+            "picker-bench",
+        ])
+        .current_dir(root())
+        .status()
+        .map_err(|e| format!("无法构建 picker-bench：{e}"))?;
+    if !status.success() {
+        return Err("picker-bench 构建失败".into());
+    }
+    let exe = root()
+        .join("target/release/examples")
+        .join(if cfg!(windows) {
+            "picker-bench.exe"
+        } else {
+            "picker-bench"
+        });
+    let scratch = std::env::temp_dir().join("winc-picker-bench");
+    let output = Command::new(&exe)
+        .arg(root())
+        .arg(&scratch)
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("无法运行 picker-bench：{e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "picker-bench 失败：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let build = field(&stdout, "picker_build_ms").ok_or("picker-bench 没有输出 picker_build_ms")?;
+    let patch = field(&stdout, "picker_patch_ms").ok_or("picker-bench 没有输出 picker_patch_ms")?;
+    let query_p50 =
+        field(&stdout, "picker_query_p50_ms").ok_or("picker-bench 没有输出 picker_query_p50_ms")?;
+    let query_p95 =
+        field(&stdout, "picker_query_p95_ms").ok_or("picker-bench 没有输出 picker_query_p95_ms")?;
+    let files = field(&stdout, "picker_files").unwrap_or(f64::NAN);
+    println!("{:<34} {:>8.0}个", "文件表条目（本仓库+附加目录）", files);
+    let mut ok = true;
+    ok &= report(
+        "转到文件建表（本仓库+1000 文件）",
+        build,
+        BUDGET_PICKER_BUILD_MS,
+        "ms",
+    );
+    ok &= report(
+        "附加目录增量更新单文件",
+        patch,
+        BUDGET_PICKER_PATCH_MS,
+        "ms",
+    );
+    println!("{:<34} {:>8.2}ms", "转到文件查询 p50", query_p50);
+    ok &= report(
+        "转到文件查询 p95",
+        query_p95,
+        BUDGET_PICKER_QUERY_P95_MS,
+        "ms",
+    );
+    Ok(ok)
 }
 
 fn epoch_ms() -> f64 {

@@ -254,9 +254,10 @@ impl App {
                 git
             },
             remote: Default::default(),
-            connections: winc_config::connections::Connections::load(),
+            connections: winc_config::connections::Connections::default(),
+            connections_loaded: false,
             connection_ui: Default::default(),
-            vault: vault::VaultState::load(),
+            vault: vault::VaultState::lazy(),
             sftp: Default::default(),
             terminal_askpass: Vec::new(),
             terminal_questions: std::sync::mpsc::channel(),

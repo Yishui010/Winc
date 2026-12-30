@@ -396,6 +396,8 @@ impl FileIndex {
                 Job::Walk => Some(Patched {
                     files: Some(collect_all(&root, &extra, MAX_FILES, &worker_cancel)),
                     missing: Vec::new(),
+                    rewalked: true,
+                    probes: 0,
                 }),
                 Job::Patch(paths) => patch(&root, &base, &paths, &extra, &worker_cancel),
             };

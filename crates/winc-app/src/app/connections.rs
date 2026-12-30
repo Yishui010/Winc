@@ -376,8 +376,17 @@ fn parse_ssh_config(text: &str, default_user: &str) -> Vec<ImportCandidate> {
 }
 
 impl App {
+    /// 首次使用连接地址簿时读取磁盘上的文件；启动时不读取，避免增加启动开销。
+    pub(crate) fn ensure_connections_loaded(&mut self) {
+        if !self.connections_loaded {
+            self.connections = winc_config::connections::Connections::load();
+            self.connections_loaded = true;
+        }
+    }
+
     /// 切到侧栏的「连接」视图。
     pub(in crate::app) fn show_connections(&mut self) {
+        self.ensure_connections_loaded();
         self.set_sidebar_view(crate::layout::SidebarView::Connections);
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
@@ -1028,6 +1037,7 @@ impl App {
 
     /// 在当前编辑器窗格为连接 `id` 新建一个 SSH 终端标签。
     fn open_connection_terminal(&mut self, id: &str) {
+        self.ensure_connections_loaded();
         let Some(record) = self.connections.connection(id).cloned() else {
             return;
         };

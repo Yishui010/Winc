@@ -183,6 +183,12 @@ fn list(
 pub(super) struct Patched {
     pub(super) files: Option<Files>,
     pub(super) missing: Vec<String>,
+    /// 本次更新是否退化成整表重新遍历；测试据此断言附加目录的增量更新不触发整表重扫。
+    #[allow(dead_code, reason = "只在测试里读取，用来断言增量更新没有整表重新遍历")]
+    pub(super) rewalked: bool,
+    /// 本次查看的变化路径条目数；测试据此断言只探查发生变化的路径。
+    #[allow(dead_code, reason = "只在测试里读取，用来断言只探查发生变化的路径")]
+    pub(super) probes: usize,
 }
 
 /// 按变化的路径更新文件表；任务被取消，或远端的目录没能查看时返回 `None`，文件表保持原样。
@@ -214,6 +220,8 @@ pub(super) fn patch(
         Some(Patched {
             files: Some(collect_all(root, &fresh, MAX_FILES, cancel)),
             missing: Vec::new(),
+            rewalked: true,
+            probes: 0,
         })
     };
     if fresh.iter().map(|(label, _)| label).ne(labels.iter()) {
@@ -256,15 +264,19 @@ pub(super) fn patch(
         return Some(Patched {
             files: None,
             missing: Vec::new(),
+            rewalked: false,
+            probes: 0,
         });
     }
 
     let mut removed: HashSet<String> = HashSet::new();
     let (mut added, mut dirs, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+    let mut probes_run = 0usize;
     for (group, rels) in wanted.iter().enumerate() {
         if rels.is_empty() {
             continue;
         }
+        probes_run += rels.len();
         let (label, folder) = match group {
             0 => ("", root),
             group => (extra[group - 1].0.as_str(), extra[group - 1].1.as_path()),
@@ -331,6 +343,8 @@ pub(super) fn patch(
         return Some(Patched {
             files: None,
             missing,
+            rewalked: false,
+            probes: probes_run,
         });
     }
     let files = merge(base, &removed, added, dirs);
@@ -340,6 +354,8 @@ pub(super) fn patch(
     Some(Patched {
         files: Some(files),
         missing,
+        rewalked: false,
+        probes: probes_run,
     })
 }
 

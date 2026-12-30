@@ -562,6 +562,9 @@ impl App {
         };
         let offered = remember.is_some();
         self.git.branch.remember = remember;
+        if matches!(asker, Asker::Terminal(_)) {
+            self.ensure_connections_loaded();
+        }
         // 远端仓库的操作提出的请求：答复会发到那台主机上，对话框标明它。
         let origin = match asker {
             Asker::Git(_) => (self.git.root.as_deref())

@@ -11,6 +11,14 @@ use crate::askpass::{Prompt, Question};
 use super::*;
 
 #[test]
+fn connections_are_loaded_lazily_when_opened() {
+    let mut app = blank_app(false);
+    assert!(!app.connections_loaded, "启动时不应读取连接地址簿");
+    app.show_connections();
+    assert!(app.connections_loaded, "打开连接视图时应读取连接地址簿");
+}
+
+#[test]
 fn cancelling_a_connection_terminal_password_stops_only_its_retries() {
     let mut app = app_with(
         &sample_folder("question-terminal-cancel").join("short.rs"),

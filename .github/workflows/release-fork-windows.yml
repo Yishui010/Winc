@@ -1,0 +1,100 @@
+# fork 的 Windows x64 发布构建：推送 `v*-fork.*` 标签触发，产出未签名安装包并创建 GitHub Release。
+# 不含自动更新密钥与远程服务器清单（见 ADR-0004、ADR-0005）。
+
+name: Fork Release · Windows
+
+on:
+  push:
+    tags:
+      - "v*-fork.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows x64
+    if: github.repository != 'DEEIX-AI/Winc'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+      TARGET: x86_64-pc-windows-msvc
+      WATCH_TARGET: x86_64-unknown-linux-musl
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Validate tag matches VERSION
+        run: |
+          version="$(node release/common/version.mjs)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [[ "$version" != "$tag" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION $version"
+            exit 1
+          fi
+      - name: Configure unsigned build with updater disabled
+        run: node release/common/config.mjs --no-update --output "$RUNNER_TEMP/build-config.json"
+      - name: Compile
+        run: |
+          cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
+          cargo xtask icons "target/$TARGET/release/bundle/icons"
+      - name: Compile WSL file watcher
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          rustup target add "$WATCH_TARGET"
+          cargo build --release --locked --target "$WATCH_TARGET" -p winc-watch
+      - name: Fetch console host
+        shell: pwsh
+        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
+      - name: Install native packaging tools
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+      - name: Bundle NSIS and MSI installers
+        run: pwsh -NoProfile -File release/windows/package.ps1 -Phase installers -Target "$TARGET"
+      - name: Package portable
+        run: pwsh -NoProfile -File release/windows/package.ps1 -Phase portable -Target "$TARGET"
+      - name: Stage assets and checksums
+        run: |
+          version="$(node release/common/version.mjs)"
+          out="$RUNNER_TEMP/fork-release-assets"
+          mkdir -p "$out"
+          cp "target/$TARGET/release/bundle/nsis/Winc-$version-windows-x64-setup.exe" "$out/"
+          cp "target/$TARGET/release/bundle/msi/Winc-$version-windows-x64.msi" "$out/"
+          cp "target/$TARGET/release/bundle/portable/Winc-$version-windows-x64-portable.zip" "$out/"
+          (cd "$out" && sha256sum *.exe *.msi *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          {
+            echo "# Winc $version（fork 构建）"
+            echo
+            echo "未签名构建；自动更新已关闭，未内置更新公钥。"
+            echo
+            echo "## SHA-256"
+            echo
+            echo '```'
+            cat "$out/SHA256SUMS.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/fork-release-notes.md"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(node release/common/version.mjs)"
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Winc $version（fork）" \
+            --notes-file "$RUNNER_TEMP/fork-release-notes.md" \
+            --verify-tag \
+            "$RUNNER_TEMP/fork-release-assets/"*

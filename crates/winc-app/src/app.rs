@@ -1080,6 +1080,8 @@ pub struct App {
     pub remote: remote::RemoteState,
     /// 连接地址簿：保存的 SSH 连接和分组（用户级数据，各窗口共用同一份文件）。
     pub(crate) connections: winc_config::connections::Connections,
+    /// 是否已从磁盘读取连接地址簿；启动时不读取，首次打开连接视图或建立连接时才读取。
+    pub(crate) connections_loaded: bool,
     /// 本窗口「连接」视图的状态。
     pub(crate) connection_ui: connections::ConnectionUi,
     /// 本窗口的密码工具箱状态。

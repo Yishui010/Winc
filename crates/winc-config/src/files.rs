@@ -201,12 +201,12 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     write_atomic_as(path, text.as_bytes(), false)
 }
 
-/// 同 [`write_atomic`]，但文件只有本人可以读写（Unix 上权限为 `0600`），无论原文件的权限如何：
+/// 同 `write_atomic`，但文件只有本人可以读写（Unix 上权限为 `0600`），无论原文件的权限如何：
 /// 用于含凭据的文件。权限在临时文件新建时就是 `0600`，改名之前其他用户读不到内容。
 ///
 /// # Errors
 ///
-/// 同 [`write_atomic`]。
+/// 同 `write_atomic`。
 pub fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
     write_atomic_as(path, contents.as_ref(), true)
 }

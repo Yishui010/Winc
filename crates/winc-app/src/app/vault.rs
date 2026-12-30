@@ -268,6 +268,8 @@ pub(crate) struct VaultState {
     pub load_error: Option<String>,
     /// 这个会话使用的密码库文件路径；测试可覆盖为临时文件，避免写到用户目录。
     pub path: Option<PathBuf>,
+    /// 是否已经从磁盘读取过凭据库；启动时不读取，首次打开密码工具箱时才读取。
+    pub loaded: bool,
     /// 当前对话框或解锁页的行内错误。
     pub error: Option<String>,
     /// 当前对话框正文的滚动偏移、内容高度与视口。
@@ -337,6 +339,7 @@ impl VaultState {
             last_activity: Instant::now(),
             load_error: None,
             path: None,
+            loaded: true,
             error: None,
             dialog_scroll: 0.0,
             dialog_content_h: 0.0,
@@ -344,6 +347,14 @@ impl VaultState {
             pending_hello: None,
             next_hello_ticket: 0,
         }
+    }
+
+    /// 建立一个尚未读取磁盘的惰性状态；启动时使用，首次打开密码工具箱时才调用
+    /// [`VaultState::load`]。
+    pub(crate) fn lazy() -> Self {
+        let mut state = Self::new();
+        state.loaded = false;
+        state
     }
 
     /// 读取磁盘上的密码库；首次没有文件时进入创建页。
@@ -506,8 +517,16 @@ impl App {
         self.editor.active().is_some_and(|doc| doc.vault)
     }
 
+    /// 首次使用密码工具箱时读取磁盘上的凭据库；启动时不读取密钥文件，避免增加启动开销。
+    pub(crate) fn ensure_vault_loaded(&mut self) {
+        if !self.vault.loaded {
+            self.vault = VaultState::load();
+        }
+    }
+
     /// 打开密码工具箱，已经在主编辑区打开时直接切换过去。
     pub(crate) fn show_vault(&mut self) {
+        self.ensure_vault_loaded();
         if let Some(index) = self.editor.documents.iter().position(|doc| doc.vault) {
             self.editor.active = Some(index);
         } else {
