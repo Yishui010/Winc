@@ -17,8 +17,10 @@ fn kdf() -> KdfParams {
     }
 }
 
+#[cfg(windows)]
 static HELLO_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[cfg(windows)]
 fn reset_hello_credentials() {
     crate::credentials::forget_vault_hello_secret();
 }
@@ -844,6 +846,7 @@ fn vault_settings_live_in_winc_settings_and_route_actions() {
     ));
 }
 
+#[cfg(windows)]
 #[test]
 fn vault_hello_enable_waits_for_verification() {
     let (mut app, _, _) = vault_app(false);
@@ -861,6 +864,7 @@ fn vault_hello_enable_waits_for_verification() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn vault_hello_enable_applies_verified_result_and_persists() {
     let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -895,6 +899,7 @@ fn vault_hello_enable_applies_verified_result_and_persists() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+#[cfg(windows)]
 #[test]
 fn vault_hello_enable_cancel_keeps_hello_disabled() {
     let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -919,6 +924,7 @@ fn vault_hello_enable_cancel_keeps_hello_disabled() {
     assert!(app.vault.toast.is_some(), "取消失败应反馈给用户");
 }
 
+#[cfg(windows)]
 #[test]
 fn vault_hello_unlock_waits_and_opens_session_from_verified_result() {
     let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -956,6 +962,7 @@ fn vault_hello_unlock_waits_and_opens_session_from_verified_result() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+#[cfg(windows)]
 #[test]
 fn vault_hello_enable_cleans_up_when_vault_cannot_be_persisted() {
     let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -987,6 +994,7 @@ fn vault_hello_enable_cleans_up_when_vault_cannot_be_persisted() {
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
+#[cfg(windows)]
 #[test]
 fn vault_hello_stale_enable_result_is_ignored() {
     let _guard = HELLO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
